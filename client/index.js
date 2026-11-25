@@ -27,6 +27,11 @@ window.__ModuleLoader__.load({
       { role: 'user', reasoning_content: '让我想想喵~' },
       { role: 'tool', reasoning_content: '让我看看喵~' },
     ]
+    const DEFAULT_GIT_IDENTITY = {
+      userName: '${model}.${effort}',
+      emailLocal: '${provider}',
+      emailDomain: 'dsh.meow',
+    }
 
     const DICTS = {
       zh: {
@@ -71,6 +76,12 @@ window.__ModuleLoader__.load({
         saveFailed: '保存失败，请重试。',
         modeTwoRound: '两轮（先任务后问答）',
         modeOneShot: '一次拿全',
+        gitIdentity: '提交身份（git）',
+        gitUserName: 'user.name',
+        gitEmail: 'user.email',
+        gitEmailLocal: '前半',
+        gitEmailDomain: '后半',
+        gitIdentityHint: '模型执行 git commit 时用这个身份；主人当场指定了 git 用户就按主人说的。三段都可以写占位符 ${提供商} / ${模型名} / ${思考强度}（也认 ${provider} / ${model} / ${effort}），每次组装按当前模型与思考强度填充。三段全留空 = 不给模型任何 git 提交身份提示。',
       },
       en: {
         title: 'Meow Chinese',
@@ -114,6 +125,12 @@ window.__ModuleLoader__.load({
         saveFailed: 'Save failed. Try again.',
         modeTwoRound: 'Two rounds (task first, answers later)',
         modeOneShot: 'One shot (everything at once)',
+        gitIdentity: 'Commit identity (git)',
+        gitUserName: 'user.name',
+        gitEmail: 'user.email',
+        gitEmailLocal: 'local part',
+        gitEmailDomain: 'domain',
+        gitIdentityHint: 'The identity the model uses for git commit; an explicit git user from the user wins. All three fields accept ${提供商} / ${模型名} / ${思考强度} (also ${provider} / ${model} / ${effort}), filled with the current model and reasoning effort at assembly time. Leave all three empty = no git commit identity guidance at all.',
       },
     }
 
@@ -191,6 +208,14 @@ window.__ModuleLoader__.load({
       const ptc = snapshot.value.ptc !== false
       // 同样缺省即开启：老配置里没有这个字段时，「合并读写」指引照旧写进提示词。
       const mergeReadWrite = snapshot.value.mergeReadWrite !== false
+      // git 身份模板：老配置里没有这些字段时显示默认模板，与宿主侧回落值一致。
+      // 设置字段名（gitUserName…）与默认值对象的键（userName…）不同，这里显式对上。
+      const gitTemplate = (field, fallbackKey) => typeof snapshot.value[field] === 'string'
+        ? snapshot.value[field]
+        : DEFAULT_GIT_IDENTITY[fallbackKey]
+      const gitUserName = gitTemplate('gitUserName', 'userName')
+      const gitEmailLocal = gitTemplate('gitEmailLocal', 'emailLocal')
+      const gitEmailDomain = gitTemplate('gitEmailDomain', 'emailDomain')
       // 前缀规则是动态数组：老配置里没有字段时显示默认两条。
       const prefixEnabled = snapshot.value.deepseekPrefix === true
       const prefixRules = Array.isArray(snapshot.value.deepseekPrefixRules)
@@ -257,6 +282,39 @@ window.__ModuleLoader__.load({
             h('span', { style: labelStyle }, t('mergeReadWrite')),
           ),
           h('div', { style: hintStyle }, t('mergeReadWriteHint')),
+        ),
+
+        h('section', { style: sectionStyle },
+          h('div', { style: titleStyle }, t('gitIdentity')),
+          h('div', { style: rowStyle },
+            h('span', { style: labelStyle }, t('gitUserName')),
+            h('input', {
+              key: `git-user-name-${snapshot.revision}`,
+              defaultValue: gitUserName,
+              disabled: !writable,
+              style: { ...inputStyle, minWidth: '220px' },
+              onBlur: (event) => { save('gitUserName', event.target.value) },
+            }),
+          ),
+          h('div', { style: rowStyle },
+            h('span', { style: labelStyle }, t('gitEmail')),
+            h('input', {
+              key: `git-email-local-${snapshot.revision}`,
+              defaultValue: gitEmailLocal,
+              disabled: !writable,
+              style: { ...inputStyle, minWidth: '140px' },
+              onBlur: (event) => { save('gitEmailLocal', event.target.value) },
+            }),
+            h('span', { style: labelStyle }, '@'),
+            h('input', {
+              key: `git-email-domain-${snapshot.revision}`,
+              defaultValue: gitEmailDomain,
+              disabled: !writable,
+              style: { ...inputStyle, minWidth: '140px' },
+              onBlur: (event) => { save('gitEmailDomain', event.target.value) },
+            }),
+          ),
+          h('div', { style: hintStyle }, t('gitIdentityHint')),
         ),
 
         h('section', { style: sectionStyle },

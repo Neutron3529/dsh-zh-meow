@@ -80,3 +80,22 @@ test('设置页暴露合并读写开关，配置服务默认开启', () => {
   assert.match(config, /mergeReadWrite: z\.boolean\(\)\.default\(true\)\.volatile\(\)/, '默认开启且必须是 volatile 字段')
   assert.match(config, /mergeReadWriteMode\(\)/)
 })
+
+test('设置页暴露 git 提交身份的三段模板，配置服务带默认模板', () => {
+  // 设置页：user.name 一个框，user.email 拆成 @ 前后两个框；都失焦保存。
+  assert.match(client, /提交身份（git）/)
+  assert.match(client, /save\('gitUserName', event\.target\.value\)/)
+  assert.match(client, /save\('gitEmailLocal', event\.target\.value\)/)
+  assert.match(client, /save\('gitEmailDomain', event\.target\.value\)/)
+  assert.match(client, /userName: '\$\{model\}\.\$\{effort\}'/)
+  assert.match(client, /emailLocal: '\$\{provider\}'/)
+  assert.match(client, /emailDomain: 'dsh\.meow'/)
+  assert.match(client, /Commit identity \(git\)/)
+  assert.match(client, /Leave all three empty/, '英文说明要讲清三段全空的效果')
+
+  const config = readFileSync(join(root, 'plugin', 'team-config.js'), 'utf8')
+  assert.match(config, /gitUserName: z\.string\(\)\.default\(DEFAULT_GIT_IDENTITY\.userName\)\.volatile\(\)/, '姓名模板必须是 volatile 字段')
+  assert.match(config, /gitEmailLocal: z\.string\(\)\.default\(DEFAULT_GIT_IDENTITY\.emailLocal\)\.volatile\(\)/, '邮箱前半必须是 volatile 字段')
+  assert.match(config, /gitEmailDomain: z\.string\(\)\.default\(DEFAULT_GIT_IDENTITY\.emailDomain\)\.volatile\(\)/, '邮箱后半必须是 volatile 字段')
+  assert.match(config, /gitIdentity\(\)/)
+})

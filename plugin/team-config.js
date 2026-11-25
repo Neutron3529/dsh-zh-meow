@@ -18,6 +18,11 @@
  *     `max`（或模型自己声明的值）。
  *   - `mode` 决定管家如何给校验者发任务：`two-round` 先只给原版任务、第二轮
  *     再给问答；`one-shot` 一次给全。
+ *   - `gitUserName` / `gitEmailLocal` / `gitEmailDomain` 是 git 提交身份的三个模板：
+ *     `user.name` 默认 `${model}.${effort}`，email 前半默认 `${provider}`、后半默认
+ *     `dsh.meow`。组装提示词时用当前会话的 route 与思考强度填充，拼成
+ *     `user.name` 与 `user.email` 并写成 `meow:git-identity` 段落；三个模板全空表示
+ *     不给模型任何 git 提交身份提示。见 `./git-identity.js`。
  *
  * 管家自己没有可写字段：它的模型与思考强度由 DSH 的会话模型选择器决定，
  * 子 agent 的「继承」就是继承管家当前的 route 与 effort。
@@ -34,6 +39,7 @@ import {
   normalizeBaseURL,
   normalizePrefixRules,
 } from './deepseek-prefix-core.js'
+import { DEFAULT_GIT_IDENTITY } from './git-identity.js'
 
 /** 默认校验者槽位：两个都继承模型，一个 high 两轮、一个 max 一次拿全。 */
 const DEFAULT_VERIFIERS = [
@@ -68,6 +74,9 @@ export const Config = z.object({
     effort: z.string().default('low'),
   }).default({ model: '', effort: 'low' }).volatile(),
   verifiers: z.array(Verifier).default(DEFAULT_VERIFIERS).volatile(),
+  gitUserName: z.string().default(DEFAULT_GIT_IDENTITY.userName).volatile(),
+  gitEmailLocal: z.string().default(DEFAULT_GIT_IDENTITY.emailLocal).volatile(),
+  gitEmailDomain: z.string().default(DEFAULT_GIT_IDENTITY.emailDomain).volatile(),
 })
 
 /**
@@ -151,5 +160,22 @@ export default class MeowTeamConfig extends Service {
    */
   verifiers() {
     return this.config.verifiers.get().filter(verifier => verifier.enabled)
+  }
+
+  /**
+   * git 提交身份的三个模板。
+   *
+   * 返回的是未经占位符替换的原始模板：填充 route 与思考强度需要每次组装时的
+   * `AssembleContext`，由本地化插件读取。三个都为空字符串表示「不要给模型任何
+   * git 提交身份提示」，与默认模板是两种明确不同的意图。
+   * @returns {{ userName: string, emailLocal: string, emailDomain: string }} 模板快照。
+   */
+  gitIdentity() {
+    const read = (value, fallback) => typeof value === 'string' ? value : fallback
+    return {
+      userName: read(this.config.gitUserName.get(), DEFAULT_GIT_IDENTITY.userName),
+      emailLocal: read(this.config.gitEmailLocal.get(), DEFAULT_GIT_IDENTITY.emailLocal),
+      emailDomain: read(this.config.gitEmailDomain.get(), DEFAULT_GIT_IDENTITY.emailDomain),
+    }
   }
 }

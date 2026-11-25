@@ -124,10 +124,10 @@ test('apply 在 teamRole 非空时注册 meow:team 段落，并带启用清单',
     verifiers: () => [{ id: 'v9', model: '', effort: 'high', mode: 'two-round' }],
   }
   const { sections } = await runApply({ teamRole: 'steward' }, service)
-  assert.equal(sections.length, 1)
-  assert.equal(sections[0].name, 'meow:team')
-  assert.equal(sections[0].order, 600)
-  const text = sections[0].text()
+  const team = sections.find(section => section.name === 'meow:team')
+  assert.ok(team, '应当注册 meow:team 段落')
+  assert.equal(team.order, 600)
+  const text = team.text()
   assert.match(text, /管家协议/)
   assert.match(text, /v9/)
   assert.match(text, /high/)
@@ -136,12 +136,13 @@ test('apply 在 teamRole 非空时注册 meow:team 段落，并带启用清单',
 test('apply 在 0 个启用校验者时提示直接采用码农交付', async () => {
   const service = { coder: () => ({ model: '', effort: 'low' }), verifiers: () => [] }
   const { sections } = await runApply({ teamRole: 'steward' }, service)
-  assert.match(sections[0].text(), /没有启用的校验者/)
+  const team = sections.find(section => section.name === 'meow:team')
+  assert.match(team.text(), /没有启用的校验者/)
 })
 
 test('apply 在配置服务不可用时仍注册协议并使用内置默认', async () => {
   const { sections } = await runApply({ teamRole: 'steward' })
-  const text = sections[0].text()
+  const text = sections.find(section => section.name === 'meow:team').text()
   assert.match(text, /管家协议/)
   assert.match(text, /设置服务不可用/)
   assert.match(text, /v2/)
@@ -154,7 +155,7 @@ test('校验者清单只出现在管家的段落里', async () => {
   }
   for (const teamRole of ['coder', 'verifier', 'probe']) {
     const { sections } = await runApply({ teamRole }, service)
-    const text = sections[0].text()
+    const text = sections.find(section => section.name === 'meow:team').text()
     assert.ok(!text.includes('调用一次 `subagent_verifier`'), `${teamRole} 不该拿到校验者清单`)
     assert.ok(!text.includes('本次启用的校验者'), `${teamRole} 不该拿到校验者清单`)
   }
@@ -162,7 +163,7 @@ test('校验者清单只出现在管家的段落里', async () => {
 
 test('teamRole 为空时不注册 meow:team 段落', async () => {
   const { sections } = await runApply({})
-  assert.equal(sections.length, 0)
+  assert.equal(sections.some(section => section.name === 'meow:team'), false)
 })
 
 test('漏翻报告按角色分文件', () => {

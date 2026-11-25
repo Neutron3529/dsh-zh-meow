@@ -137,7 +137,7 @@ export async function pruneEmptyDirectories(directory) {
 /**
  * 找到某个路径所属的 git 仓库根。
  *
- * 工作区根不一定就是仓库根：`D:\project` 这样的多仓库工作区里，每个子目录各是
+ * 工作区根不一定就是仓库根：`D:\workspace` 这样的多仓库工作区里，每个子目录各是
  * 一个仓库。所以从目标自身（目录）或它的父目录（文件）开始向上找最近的 `.git`。
  * @param {string} root 工作区根目录。
  * @param {string} absolute 工作区内的绝对路径。

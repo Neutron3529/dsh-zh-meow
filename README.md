@@ -22,6 +22,7 @@ DSH 的「喵体中文」插件包：五个 agent preset、一个官方设置页
 
 - **编码模式**：PTC 模式（默认开启）/ 原生模式。
 - **合并读写**（默认开启，只在 PTC 模式下生效）：写文件撞上 stale read 报错时，让模型在同一个 `run_code` 程序里重新读再写。
+- **提交身份（git）**：模型执行 `git commit` 时使用的身份，拆成 `user.name` 与 `user.email`（email 再拆成 `@` 前后两半）。默认 `user.name` = `${model}.${effort}`、email = `${provider}@dsh.meow`；三段全留空表示不给模型任何 git 提交身份提示。
 - **DeepSeek 前缀续写（Beta）**：总开关、动态 role 规则、OpenAI 兼容端点。
 - **码农**：模型、思考强度。
 - **独立校验者**：动态增删槽位；每个槽位可启用/停用，并配置模型、思考强度、校验模式。
@@ -38,6 +39,34 @@ DSH 的「喵体中文」插件包：五个 agent preset、一个官方设置页
 没有启用校验者时，管家直接采用码农交付，并在汇报里注明未校验。
 
 探针不读设置页：它继承管家会话的模型与强度，省掉一套只为一个轻角色存在的配置项。
+
+### git 提交身份
+
+身份拆成三个模板，各自在每次系统提示词组装时用当前会话的 route 与思考强度填充：
+
+| 设置项 | 含义 | 默认值 | 渲染示例 |
+|---|---|---|---|
+| `git user` | `user.name` | `${model}.${effort}` | `deepseek-v4-pro.high` |
+| `email 前半` | email 的 `@` 之前 | `${provider}` | `deepseek-official` |
+| `email 后半` | email 的 `@` 之后 | `dsh.meow` | `dsh.meow` |
+
+三段都可以写占位符：
+
+| 占位符 | 英文别名 | 取值 |
+|---|---|---|
+| `${提供商}` | `${provider}` | 当前模型的路由 id，例如 `deepseek-official` |
+| `${模型名}` | `${model}` | 当前模型 id，例如 `deepseek-v4-pro` |
+| `${思考强度}` | `${effort}` | 本步的思考强度；没显式选过时用 adapter 声明的默认档 |
+
+默认值渲染出来就是 `deepseek-v4-pro.high` 与 `deepseek-official@dsh.meow`。插件把它写成 `meow:git-identity` 段落，告诉模型：
+
+- 主人明确指定 git 用户（`user.name` / `user.email`）时，用主人指定的身份；
+- 没指定时，用设置里的身份，分列 `user.name` 与 `user.email`；
+- 只用 `git -c user.name=… -c user.email=… commit` 对这一次提交生效，不改仓库或全局的 git 配置。
+
+email 拼接时保证只有一个 `@`：前半里的 `@` 会换成短横线、后半里的 `@` 会去掉。任意一半留空时该 email 不产出（段落只写 `user.name`）；三段全空时段落被撤回，模型收不到任何 git 提交身份提示。拿不到 route 或默认强度时，对应占位符替换成空串；不认识的占位符原样保留。
+
+管家没有 shell，提交由码农完成，所以它不注册这段；其余四个 preset 都有。
 
 如果设置页是空白的：先刷新页面；仍然空白时打开浏览器开发者工具看 Console 与 Network，并把错误贴给维护者。设置页是手写的 lazy-CJS bundle，订阅绑定或本地化注册出问题时通常会在 Console 里留下堆栈。
 

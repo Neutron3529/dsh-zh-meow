@@ -7,8 +7,9 @@
 | 路径 | 职责 |
 |---|---|
 | `cordis.patch.yml` | 五个 preset 与两个顶层宿主行（`zh-meow-client`、`meow-team-config`） |
-| `plugin/index.js` | 段落与工具描述中文化；PTC / 原生双模式执行器；`tools:ptc-merge-rw` 合并读写指引；`teamRole` 协议段落；漏翻报告 |
-| `plugin/team-config.js` | Host 配置服务 `meowTeam`（schemastery Config，volatile 字段，含 `ptc` 与 `mergeReadWrite` 开关） |
+| `plugin/index.js` | 段落与工具描述中文化；PTC / 原生双模式执行器；`tools:ptc-merge-rw` 合并读写指引；`meow:team` 团队协议段落；`meow:git-identity` 提交身份段落；漏翻报告 |
+| `plugin/team-config.js` | Host 配置服务 `meowTeam`（schemastery Config，volatile 字段，含 `ptc`、`mergeReadWrite` 与 git 身份的 `gitUserName` / `gitEmailLocal` / `gitEmailDomain`） |
+| `plugin/git-identity.js` | git 提交身份的纯逻辑：占位符渲染、`user.name` / email 前后半拼接、身份值清洗、`meow:git-identity` 段落正文（可测，不 import DSH 包） |
 | `plugin/delegate.js` | 委派工具 `subagent_coder` / `subagent_verifier` / `subagent_probe`，探针前言 |
 | `plugin/cleanup.js` | 收尾清理工具 `meow_cleanup`：取工作区根、注册工具、渲染结果 |
 | `plugin/cleanup-core.js` | 清理的纯逻辑：路径校验、清单收集、keep、真删（可测，不 import DSH 包） |
@@ -16,7 +17,7 @@
 | `client/index.js` | 手写 lazy-CJS 浏览器 bundle：设置页 |
 | `index.js` | Host 空入口，占裸包名 Loader 行 |
 | `plugin/locale/*.json` | 插件显示文案（设置 → 内置插件 的标题与描述，`meta.title` / `meta.description`）；`en.json` 是必需入口，其它语言按文件名识别 |
-| `data/*.json` | 中文译文数据（段落、工具描述、参数） |
+| `data/*.json` | 中文译文数据（段落、工具描述、参数）；`frames.json` 是框架句替换表，含运行时上下文、通知与会话引用（`## Referenced sessions` 系列）的包装句 |
 | `data/ptc.json` | PTC 模式替换表：`run_code` 文案、SDK 固定说明、提权指引（英文整句 → 中文）；外加插件自己产出的 `ptcOnly` / `mergeReadWrite` / `mergeReadWriteHint` 三段中文 |
 | `data/team/*.md` | 四个角色的协议正文（管家 / 码农 / 探针 / 校验者） |
 | `tests/` | 协议、路由、preset 结构、客户端 bundle、清理逻辑的静态测试 |
@@ -40,6 +41,7 @@
 - 执行器：`ctx.tools.setExecutor(executor)`，每个作用域只允许一个，返回 effect disposer；执行器自带的 `sections`（`tools:ptc-only`、`tools:sdk`）会注册成系统提示词段落，`text` 回调拿到的是本步可见的工具定义。
 - PTC：`@deepseek-ai/dsh-tool-executor-ptc` 导出 `PtcExecutor`、`renderToolsSdk`、`renderToolsSdkPy`；执行器要求部署挂 `ptcRuntime`（`@deepseek-ai/dsh-ptc-runtime-node`，base bundle 默认挂）。`run_code` 的 `description` 是 getter：flavor 文案 + `runtime.executionInstructions` + 目录句 + 提权指引，所以译文只能做整句替换（`data/ptc.json`），不能用静态字段。
 - 模式开关：`meow-team-config` 的 `ptc` 是 volatile 字段，`plugin/index.js` 每次组装都通过 `ctx.get('meowTeam')?.ptcMode()` 重新解析；缺 PTC 包或 runtime 时退回原生模式。
+- git 身份：`meowTeam?.gitIdentity()` 返回 `{ userName, emailLocal, emailDomain }` 三个原始模板（旧格式字符串会回落默认值）；`system-prompt/assemble` 的 `context.modelSelection` 提供本步的 `provider` / `model` / `reasoningEffort`（`context.agent.options` 是 live 兜底），`reasoningEffort` 缺失时用 `ctx.get('llm')?.resolveModelInfo(provider, model)` 的 `reasoning.defaultEffort`。段落 `meow:git-identity` 注册时文本为空，正文在瀑布里按本步值填充；注册顺序是 `getSectionOrder('TEAM_POLICY') + 1`。
 - 合并读写开关：同一个服务的 `mergeReadWrite`（volatile，默认 `true`），`prefersMergeReadWrite` / `resolveMergeReadWrite` 每次组装重新解析。它只控制 `tools:ptc-merge-rw` 段落的文本与 `write` / `edit` SDK 描述末尾那句提醒，**不动执行器、不动 SDK 结构**；原生模式下该段落恒为空。
 - `ctx.systemPrompt.section({ name, order, text })` 在预设作用域注册段落；`getSectionOrder('TEAM_POLICY')` 返回 600。`section()` 自带 effect 清理。
 - `tool-subagent` 的配置字段：`provider`、`toolName`、`agentPreset`、`allowedAgentPresets`、`agentOptions`、`maxDepth`。
@@ -65,7 +67,9 @@
 9. 确认校验者清单只出现在管家 prompt 里（`tests/plugin.team.test.mjs` 有一条专门钉这个）。
 10. 跑一次 PTC smoke：新会话默认应只看到 `run_code` 一个工具，SDK 说明是中文；在设置页关掉 PTC 后下一轮变回逐个工具 schema。再看宿主日志有无「没有可用的 PTC runtime」的警告。
 11. 合并读写 smoke：读一个文件让它过期（改一次内容），再让模型在 PTC 里写它。默认设置下模型应看到 `tools:ptc-merge-rw` 那段指引，撞上 stale read 后在**同一个** `run_code` 里重读重写；在设置页关掉「合并读写」后，那段文字与 `write` / `edit` 描述末尾的提醒都应消失，读写行为本身不变。
-11. 对照 `packages/core/tool-executor-ptc/src/ptc.ts`、`ts-types.ts`、`py-types.ts` 与 `packages/ptc-runtime/ptc-runtime-node/src/execution.ts`：若上游改了 PTC 文案措辞，`data/ptc.json` 的 `en` 句子会失配，模型重新读到英文。
+12. git 身份 smoke：新会话里模型应读到 `## 提交时的 git 身份`，两行身份按当前模型与强度渲染（例如 `user.name` = `deepseek-v4-pro.high`、`user.email` = `deepseek-official@dsh.meow`）。把设置页三段模板都清空后，下一轮这段应消失；再填回默认值应恢复。管家 prompt 里始终没有这段。
+13. 对照 `packages/core/tool-executor-ptc/src/ptc.ts`、`ts-types.ts`、`py-types.ts` 与 `packages/ptc-runtime/ptc-runtime-node/src/execution.ts`：若上游改了 PTC 文案措辞，`data/ptc.json` 的 `en` 句子会失配，模型重新读到英文。
+14. 引用另一个会话（消息里带 session 引用），确认模型读到的 `## Referenced sessions` 段是中文，`<referenced-sessions>` 里的 JSON 一字未改。GUI「上下文注入 → skill-catalog」面板仍显示英文描述是预期行为（面板读 `source.entries`，见「已知脆弱点」最后几条）。
 
 ## 已知脆弱点
 
@@ -84,6 +88,19 @@
 - 模式开关的生效时机是「下一次提示词组装」：它不重装执行器，也不触发 `tools/change`。若将来 DSH 让执行器的 `sections` 只在注册时求值一次，这个设计会退化成「切换后段落不更新」，届时要改成按模式重装执行器。`mergeReadWrite` 走同一条路，受同一个限制。
 - 合并读写指引依赖上游的报错原文 `file changed since it was read`。那是 `@deepseek-ai/dsh-fs-observation-policy` 的文案，不在本仓库里：上游改措辞时，指引里的判断示例（`includes('file changed since it was read')`）与 `data/ptc.json` 引用的原文都会对不上。它的失效方式很温和——模型看到的是一段对不上的老提示，不会报错——所以升级后要顺手 grep 一次这个字符串。
 - 这条指引**不是**「读一个文件来解锁写另一个文件」：新鲜度只认同一个路径的读取快照。曾经有人（我）把「并行读 A 写 B」当成绕过 stale read 的手段，那只会白白多读一次，写入照样被拦。
+- 运行时上下文（working directory / 文件策略 / 审批 / 根 agent 身份 / 检出位置 / GUI 地址 / timeline 状态）在 0.2.x 是**一条** `kind: 'runtime-context'`、`form: 'snapshot'` 的消息，逐段的 `kind`（`working-directory`、`user-approval` …）都不会再出现。`FRAMED_MESSAGE_SOURCES` 里两种都留着，但新增框架段落时，白名单要加的是 `runtime-context`，不是那个段落自己的来源名。
+- 同理，`agent/pre-step` 的 waterfall default 会在这一轮里调 `runtimeContext.project(sections)`；而 `step()` 看到 `source.kind === 'runtime-context'` 时会**丢掉决策消息**，只认 `project()` 的返回值。所以在 pre-step 里改写快照文本对入档毫无作用，唯一生效的位置是包装 `agent.runtimeContext.project`；包装还必须发生在 `await next()` **之前**，否则第一条快照来不及。
+- 写 `{ "dynamic": true }` 的段落要求上游「不适用就返回空串」。`timeline:planning` 是反例：它永远是**两副非空正文之一**（掌舵版 / worker 版），空串从不出现，只按名字替换会把 worker 换成掌舵说法。这类段落用 `{ "variants": [{ "startsWith", "text" }] }`，按原文前缀选译文；原文为空时同样原样放行。
+- 有些工具描述是上游在运行时拼的（例如 `timeline_tasks` 把设置页的 `taskPrompt` 接在固定正文后）。整段替换会把拼上去的部分一起吞掉，而那是主人自己在设置页里写的内容。这类条目加 `descriptionKeepAfter`，把固定正文换成译文，标记之后的内容原样接回。
+- `phrases` 是子串替换，短句若恰好是长句的前缀就会截断长句；`parseReplacements` 会按 `en` 长度降序排一遍来防这个。等长时保持文件顺序。
+- `skill` 工具结果里的 `<skill_resources>` 块（「Base directory for this skill: …」「Resolve relative paths …」）同样是宿主 `renderSkillContent()` 拼的框架文字，**不是 skill 文件自己写的**。它走工具结果而不是 pre-step 决策，所以在 `createModeExecutor.execute()` 里按标签区间改写；区间外的 `<skill_content name="…">` 属性、`<skill_instructions>` 与正文一律不动（正文是主人的资产，且 `result.value` 里还留着原文）。
+- `skill-catalog` 消息有两个面：模型读的是正文 `content`（插件在 pre-step 改写为中文），GUI 的「上下文注入」面板读的是 `source.entries` 里的结构化条目（宿主 `CatalogBody` 的设计，测试名就是「lists its durable entries instead of the model-facing prose」）。所以**面板显示英文描述、模型读到中文**是两条渲染路径的正常差异，不是翻译注入太晚，也不是漏翻。**不要**顺手去改 `source.entries`：宿主的目录去重按入档 `source` 的 digest 比较（`catalogHistory`），换成中文后每步都不相等，整份目录会被反复重发。
+- 会话引用（`source.kind === 'session-reference'`）的包装句走 `patterns` 而不是 `phrases`：那条消息里夹着引用会话的原始 JSON，`phrases` 是子串替换，数据里若恰好出现同名句子会被误改；行首锚定的 pattern 只命中独立的框架行（数据行都有缩进或引号）。
+- 硬编码运行时值的坑：`data/sections.json` 里的段落译文曾经把检出路径、GUI 地址写成固定字面量，宿主换一个 checkout 或端口就会让模型读到过期值。段落正文只描述「值写在运行时上下文里」，具体值交给 `frames.json` 的 `patterns` 从原句里搬——译文里不要再出现具体路径或端口。
+- git 身份的思考强度靠 `ctx.get('llm')?.resolveModelInfo()` 解析 adapter 的 `reasoning.defaultEffort`。这是异步调用：每次遇到新的 `provider + model` 组合会 await 一次，结果按 route 缓存，解析失败不缓存（路由可能还没注册）。自定义 adapter 若把 `resolveModel` 做成网络请求，会影响首次组装延迟；`modelSelection.reasoningEffort` 有显式值时不会触发这次查询。
+- 段落 `meow:git-identity` 注册时 `text` 返回空串，正文由 `system-prompt/assemble` 瀑布在 `next()` 之后填入。后续如果有人把瀑布改成「在 `next()` 之前就地改装配对象」，要确认最终 presentation 仍取瀑布的返回值；否则段落会一直为空。
+- 三段模板里的占位符只认 `${提供商}` / `${模型名}` / `${思考强度}` 与 `${provider}` / `${model}` / `${effort}`，未知占位符原样保留。改名字要同步 `plugin/git-identity.js` 的映射表、README 的表格与 `tests/git-identity.test.mjs`。
+- email 由两半拼接，因此「任一半留空」等于不产出 email：段落会退化成只写 `user.name`。这是有意的窄化，避免模型拿到 `name@` 这种坏地址；若主人要求只配一半也能拼出合法 email（例如缺前半时取默认值），改 `renderGitIdentityParts` 并补测试。
 
 ## 修改步骤
 
@@ -96,6 +113,7 @@
 7. 改 PTC 文案：改 `data/ptc.json`（`phrases` 整句、`patterns` 带动态数字、`ptcOnly` 规则句）；同步跑 `tests/plugin.ptc.test.mjs`。英文原句必须与上游源码逐字一致，否则不会命中。
 8. 改 preset 可见性：官方 preset 可以在 `cordis.patch.yml` 末尾用 `- id: preset-standard` + `disabled: true` 禁用；恢复时删掉对应行。码农 / 探针 / 校验者是内部 preset，不能禁用。
 9. 改合并读写文案：只改 `data/ptc.json` 的 `mergeReadWrite`（段落正文）与 `mergeReadWriteHint`（工具描述追加句）；它们不是英文句子的译文，所以不需要跟上游措辞对齐。改完跑 `tests/plugin.ptc.test.mjs`：那里钉了「必须点出 stale read 原文」「不能出现『并行』『绕过』」两条底线——这个指引的前提是**照做检查**，不是绕开它。
+10. 改 git 身份：三段模板默认值、占位符与拼接规则在 `plugin/git-identity.js`，设置字段在 `plugin/team-config.js`，设置页三个输入框与文案在 `client/index.js`。改完跑 `tests/git-identity.test.mjs` 与 `tests/client-bundle.test.mjs`；占位符或默认值改名时同步 README 的表格。
 
 ## 回滚
 

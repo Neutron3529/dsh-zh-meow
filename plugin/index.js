@@ -26,6 +26,14 @@
  * 全文进入对话，白白换来一次全量重传）。`write` / `edit` 的 SDK 描述也会多一句
  * 同样的提醒。关掉时两者都不出现，其余行为不变。
  *
+ * git 提交身份由「设置 → 喵体中文」里的三个模板决定：`gitUserName`（默认
+ * `${model}.${effort}`）、`gitEmailLocal`（默认 `${provider}`）与
+ * `gitEmailDomain`（默认 `dsh.meow`）。每个能跑命令的 preset 注册
+ * `meow:git-identity` 段落，组装时用本步的 route 与思考强度填充模板、拼成
+ * `user.name` 与 `user.email`：模型据此在提交时使用这个身份，除非主人当场指定了
+ * 别的 git 用户。三个模板全空时段落撤回，模型收不到任何 git 提交身份提示。
+ * 管家没有 shell，提交由码农完成，所以它不注册这段。
+ *
  * 只改模型看得到的文字，不动任何标识符、枚举值、参数名与结构，
  * 所以工具的校验、调度、UI 呈现行为都保持原样。
  *
@@ -54,6 +62,14 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
+
+import {
+  DEFAULT_GIT_IDENTITY,
+  gitIdentitySection,
+  hasGitIdentityTemplate,
+  normalizeGitIdentityValue,
+  renderGitIdentityParts,
+} from './git-identity.js'
 
 /** Cordis 插件名。 */
 export const name = 'zh-meow-localizer'
@@ -289,6 +305,84 @@ export function renderVerifierList(verifiers, hasService) {
   ].join('\n')
 }
 
+/** git 提交身份段落的注册名。 */
+const GIT_IDENTITY_SECTION = 'meow:git-identity'
+
+/**
+ * 读取设置的 git 身份模板。
+ *
+ * 设置服务不可用时回落默认模板：插件装在别人的机上时，代码可能先于配置服务
+ * 加载，回落默认值比静默丢掉整段提示更接近主人的预期。
+ * @param {object} ctx - 预设作用域上下文。
+ * @returns `{ userName, emailLocal, emailDomain }`；三者全空表示主人关掉了这段提示。
+ */
+export function resolveGitIdentityTemplates(ctx) {
+  const service = typeof ctx?.get === 'function' ? ctx.get('meowTeam') : undefined
+  if (service === undefined || typeof service.gitIdentity !== 'function') return DEFAULT_GIT_IDENTITY
+  const value = service.gitIdentity()
+  if (value === null || typeof value !== 'object') return DEFAULT_GIT_IDENTITY
+  return {
+    userName: typeof value.userName === 'string' ? value.userName : DEFAULT_GIT_IDENTITY.userName,
+    emailLocal: typeof value.emailLocal === 'string' ? value.emailLocal : DEFAULT_GIT_IDENTITY.emailLocal,
+    emailDomain: typeof value.emailDomain === 'string' ? value.emailDomain : DEFAULT_GIT_IDENTITY.emailDomain,
+  }
+}
+
+/**
+ * 解析模型路由声明的默认思考强度。
+ *
+ * `modelSelection.reasoningEffort` 只在主人显式选过强度时才有值；没选过时请求会
+ * 落到 adapter 的默认档（例如 DeepSeek 的 `high`）。这里查一次模型信息拿默认档，
+ * 按 `provider + model` 缓存，解析失败不写缓存（路由可能还没注册）。
+ * @param {object} ctx - 预设作用域上下文。
+ * @param {string} provider - 提供商 id。
+ * @param {string} model - 模型 id。
+ * @param {AbortSignal} [signal] - 本次装配的控制信号。
+ * @param {Map<string, string | undefined>} cache - 解析结果缓存。
+ * @returns 默认思考强度；查不到时为 undefined。
+ */
+async function resolveDefaultEffort(ctx, provider, model, signal, cache) {
+  const key = `${provider}\u0000${model}`
+  if (cache.has(key)) return cache.get(key)
+  let effort
+  try {
+    const llm = typeof ctx?.get === 'function' ? ctx.get('llm') : undefined
+    const info = await llm?.resolveModelInfo?.(provider, model, signal)
+    effort = info?.reasoning?.defaultEffort
+  } catch (error) {
+    ctx?.logger?.debug?.('zh-meow-localizer: 解析模型默认思考强度失败，git 身份里对应占位符留空', error)
+  }
+  if (effort !== undefined) cache.set(key, effort)
+  return effort
+}
+
+/**
+ * 取当前会话的提供商、模型名与思考强度。
+ *
+ * `AssembleContext` 携带本步的 `modelSelection` 与 `agent`：前者是这次请求真正
+ * 使用的 route，后者是 live 兜底（诊断性装配没有 selection）。思考强度优先用
+ * 显式选择，其次 adapter 默认值。
+ * @param {object} ctx - 预设作用域上下文。
+ * @param {object} [context] - `system-prompt/assemble` 的装配上下文。
+ * @param {Map<string, string | undefined>} [cache] - 默认强度缓存。
+ * @returns `{ provider, model, effort }`，全部是清洗过的单行字符串。
+ */
+export async function resolveGitIdentityValues(ctx, context, cache = new Map()) {
+  const selection = context?.modelSelection
+  const options = context?.agent?.options
+  const provider = selection?.provider ?? options?.provider ?? ''
+  const model = selection?.model ?? options?.model ?? ''
+  let effort = selection?.reasoningEffort ?? options?.reasoningEffort
+  if (effort === undefined && provider.length > 0 && model.length > 0) {
+    effort = await resolveDefaultEffort(ctx, provider, model, context?.signal, cache)
+  }
+  return {
+    provider: normalizeGitIdentityValue(provider),
+    model: normalizeGitIdentityValue(model),
+    effort: normalizeGitIdentityValue(effort),
+  }
+}
+
 /** 框架性英文替换表：运行时上下文、工作区说明前言、skill 目录前言、通知与 goal 轮次。 */
 const FRAMES_FILE = 'frames.json'
 
@@ -321,7 +415,21 @@ const RUN_CODE_TOOL = 'run_code'
 /** 模型消息里允许被改写 `source.kind`：都是宿主生成的框架文字，不是用户正文。 */
 const FRAMED_MESSAGE_SOURCES = new Set([
   'agent-instructions',
+  // 只改模型可见正文，**不改** `source.entries`：GUI 的「上下文注入」面板对
+  // `form: 'catalog'` 列的是 source 里的结构化条目（宿主测试的原话是
+  // 「lists its durable entries instead of the model-facing prose」），所以面板
+  // 显示英文描述、模型读到中文正文，是两条渲染路径的正常差异，不是漏翻。
+  // 改 `source.entries` 还有实际代价：宿主的 catalog 去重按入档 source 的
+  // digest 比较，换成中文后每步都不相等，目录会被反复重发。
   'skill-catalog',
+  // 会话引用消息的包装文字（「不可信、只读快照」那段）也是宿主拼的框架句；
+  // 引用进来的 JSON 数据保持原样——这里按整句/正则替换，只命中独立的框架行。
+  'session-reference',
+  // 防御性条目：0.2.x 的 `step()` 看到 `runtime-context` 时会**丢掉**决策里的那条
+  // 消息，改用 `agent.runtimeContext.project(sections)` 的返回值入档，所以快照的
+  // 真正生效点不在这个白名单里，而是下面的 `ensureRuntimeContextTranslation()`。
+  // 白名单仍留着它，是为了上游若改回「决策消息直接入档」时不至于静默漏翻。
+  'runtime-context',
   'working-directory',
   'user-approval',
   'goal',
@@ -348,9 +456,13 @@ let ptcCache
  */
 export function parseReplacements(parsed) {
   if (!isPlainObject(parsed)) return { phrases: [], patterns: [] }
+  // 长句先跑：整句替换是子串替换，短句若恰好是长句的前缀，先跑短句就会把长句
+  // 截成「译文 + 英文尾巴」，而尾巴再也匹配不上任何规则的那一刻是静默的。
+  // 排序稳定（等长时保持文件顺序），所以仍然可以靠调整文件顺序来指定优先级。
   const phrases = (Array.isArray(parsed.phrases) ? parsed.phrases : [])
     .filter(rule => isPlainObject(rule) && typeof rule.en === 'string' && rule.en.length > 0 && typeof rule.zh === 'string')
     .map(rule => ({ en: rule.en, zh: rule.zh }))
+    .sort((left, right) => right.en.length - left.en.length)
   const patterns = (Array.isArray(parsed.patterns) ? parsed.patterns : []).flatMap((rule) => {
     if (!isPlainObject(rule) || typeof rule.pattern !== 'string' || typeof rule.zh !== 'string') return []
     try {
@@ -468,6 +580,37 @@ export function applySkillDescriptions(text, skills) {
   }).join('\n')
 }
 
+/** 资源块的起止标签由上游 `renderSkillContent()` 定死。 */
+const SKILL_RESOURCES_OPEN = '<skill_resources>'
+const SKILL_RESOURCES_CLOSE = '</skill_resources>'
+
+/**
+ * 翻译 `skill` 工具结果里的资源块。
+ *
+ * 「这个 skill 的 base directory 是…」「提到的相对路径要先相对 base directory
+ * 解析」这类句子**不是 skill 文件自己写的**，是宿主 `renderSkillContent()` 拼上去
+ * 的框架文字。它随工具结果进入对话，所以 pre-step 那条改写路径够不到，只能在
+ * 结果这一层处理。
+ *
+ * 只动 `<skill_resources>` 与 `</skill_resources>` 之间：`<skill_content name="…">`
+ * 的属性、`<skill_instructions>` 与 skill 正文一个字节都不碰（正文是主人的资产）。
+ * 块内若一行都没命中，就原样返回整个字符串。
+ * @param {string} text - 工具结果的文本。
+ * @param {{ phrases: object[], patterns: object[] }} frames - 替换表。
+ * @returns 改写后的文本；没有命中时原样返回。
+ */
+function translateSkillResources(text, frames) {
+  if (typeof text !== 'string' || !text.includes(SKILL_RESOURCES_OPEN)) return text
+  const open = text.indexOf(SKILL_RESOURCES_OPEN)
+  const close = text.indexOf(SKILL_RESOURCES_CLOSE)
+  if (open < 0 || close < open) return text
+  const start = open + SKILL_RESOURCES_OPEN.length
+  const hint = text.slice(start, close)
+  const translated = applyFrames(hint, frames)
+  if (translated === hint) return text
+  return text.slice(0, start) + translated + text.slice(close)
+}
+
 /**
  * 改写一条宿主生成的模型消息。
  *
@@ -511,11 +654,57 @@ function isChildReturnGuidance(text) {
 }
 
 /**
+ * 翻译运行时上下文快照里的一段已知贡献。
+ *
+ * 快照的 `sections` 是各子系统自己注册的原文，`timeline:state` 这类段落
+ * 只有一半是自然语言（另一半是 JSON 状态），所以整段替换与逐句替换都要走。
+ * 名字（`working-directory:current`、`sandbox:policy` …）是标识符，原样保留。
+ * @param {unknown} section - 一段上下文贡献。
+ * @param {{ phrases: object[], patterns: object[] }} frames - 替换表。
+ * @returns 翻译后的段落；没有命中时返回原对象。
+ */
+function translateContextSection(section, frames) {
+  if (!isPlainObject(section) || typeof section.text !== 'string' || section.text.length === 0) return section
+  const text = applyFrames(section.text, frames)
+  return text === section.text ? section : { ...section, text }
+}
+
+/**
+ * 翻译投影出来的运行时上下文消息。
+ *
+ * `RuntimeContextProjection.project()` 自己拼两条引导语——首条会话的
+ * 「The following information describes your current session:」与后续快照的
+ * 「… It replaces earlier versions of this context …」——这两句不在任何段落里，
+ * 只能对整条消息的正文再跑一次替换表。正文此时已经由中文段落拼成，重复应用是
+ * 幂等的（中文译文不会再命中英文规则）。
+ * @param {unknown} message - `project()` 的返回值。
+ * @param {{ phrases: object[], patterns: object[] }} frames - 替换表。
+ * @returns 译文消息；没有改动时返回原对象。
+ */
+function translateRuntimeContextMessage(message, frames) {
+  if (!isPlainObject(message) || !Array.isArray(message.content)) return message
+  let changed = false
+  const content = message.content.map((block) => {
+    if (!isPlainObject(block) || block.type !== 'text' || typeof block.text !== 'string') return block
+    const text = applyFrames(block.text, frames)
+    if (text === block.text) return block
+    changed = true
+    return { ...block, text }
+  })
+  return changed ? { ...message, content } : message
+}
+
+/**
  * 给一个 agent 的运行时上下文投影包上中文翻译。
  *
  * 运行时上下文快照由 agent-loop 在 `agent/pre-step` 之后重新渲染并投影，
  * 不走 `system-prompt/assemble`，所以只能在投影入口处翻译。包装后再交给
  * 原来的 `project()`，投影的去重状态记录的就是中文快照，不会每步重复推送。
+ *
+ * 这一点在 DSH 0.2.x 上尤其关键：`step()` 一旦看到决策里的
+ * `source.kind === 'runtime-context'`，就会**丢掉那条消息**，改用
+ * `agent.runtimeContext.project(sections)` 的返回值入档。也就是说，在
+ * `agent/pre-step` 里改写决策消息对快照毫无作用，唯一生效的位置就是这里。
  * @param {{ runtimeContext?: { project?: Function } }} agent - 当前 agent。
  * @param {{ phrases: object[], patterns: object[] }} frames - 替换表。
  * @returns 无。
@@ -525,8 +714,11 @@ function ensureRuntimeContextTranslation(agent, frames) {
   const projection = agent.runtimeContext
   if (projection === undefined || typeof projection.project !== 'function') return
   const original = projection.project
-  projection.project = function project(current, sections) {
-    return original.call(this, applyFrames(current, frames), sections)
+  projection.project = function project(sections, ...rest) {
+    const translated = Array.isArray(sections)
+      ? sections.map(section => translateContextSection(section, frames))
+      : sections
+    return translateRuntimeContextMessage(original.apply(this, [translated, ...rest]), frames)
   }
   patchedAgents.add(agent)
 }
@@ -571,6 +763,10 @@ export function loadTranslations() {
         sections[key] = value
         continue
       }
+      if (isVariantSectionText(value)) {
+        sections[key] = value
+        continue
+      }
       if (value !== null && typeof value === 'object') tools[key] = value
     }
   }
@@ -602,6 +798,31 @@ function isDynamicSectionText(value) {
 }
 
 /**
+ * 判断译文条目是不是「按原文选变体」的段落。
+ *
+ * 有些段落名在同一套预设里会有好几副正文：例如 `timeline:planning` 给掌舵的
+ * agent 一段，给被委派的 worker 又一段，段落名却相同。只按名字替换会把每一
+ * 个读者都换成同一份译文的说法，于是 worker 被告知「共享任务树归你管」——
+ * 那是错的。这类段落写成 `{ "variants": [{ "startsWith", "text" }] }`，
+ * 取第一条 `startsWith` 命中原文的译文。
+ *
+ * 变体形状隐含动态语义：原文为空就说明该段落当前不适用，必须原样放行，
+ * 否则 `renderPrompt` 不会再把它过滤掉。
+ * @param {unknown} value 译文条目。
+ * @returns {boolean} 是否为有效的变体段落条目。
+ */
+function isVariantSectionText(value) {
+  return isPlainObject(value)
+    && Array.isArray(value.variants)
+    && value.variants.length > 0
+    && value.variants.every(variant => isPlainObject(variant)
+      && typeof variant.startsWith === 'string'
+      && variant.startsWith.length > 0
+      && typeof variant.text === 'string'
+      && variant.text.length > 0)
+}
+
+/**
  * 取一个段落的最终文本。
  *
  * 动态段落的原文为空表示「当前不适用」：此时原样保留，好让
@@ -615,6 +836,13 @@ function translateSection(section, sectionText) {
   if (entry === undefined) return section
   if (typeof entry === 'string') {
     return entry.length === 0 ? section : { ...section, text: entry }
+  }
+  // 由原文决定用哪一副译文：原文为空就说明该段落当前不适用，必须继续留空，
+  // 否则 renderPrompt 不再过滤它，模型会读到一段本不该出现的说明。
+  if (isVariantSectionText(entry)) {
+    if (section.text.length === 0) return section
+    const variant = entry.variants.find(rule => section.text.startsWith(rule.startsWith))
+    return variant === undefined ? section : { ...section, text: variant.text }
   }
   if (section.text.length === 0) return section
   return { ...section, text: entry.text }
@@ -713,12 +941,15 @@ function descendantBase(entry) {
  * @param {unknown} entry - 工具译文条目。
  * @returns 参数名 → 译文；没有参数时返回空对象。
  */
+/** 平铺写法里不属于参数名的元字段：工具描述、枚举译文、以及「保留原文后缀」的分界标记。 */
+const KEY_METADATA = new Set(['description', 'enumValues', 'descriptionKeepAfter'])
+
 function parameterTable(entry) {
   if (!isPlainObject(entry)) return {}
   if (isPlainObject(entry.parameters)) return entry.parameters
   const table = {}
   for (const [key, value] of Object.entries(entry)) {
-    if (key === 'description' || key === 'enumValues') continue
+    if (KEY_METADATA.has(key)) continue
     table[key] = value
   }
   return table
@@ -733,6 +964,23 @@ function lookupDescription(entry) {
   if (typeof entry === 'string') return entry.length > 0 ? entry : undefined
   if (!isPlainObject(entry)) return undefined
   const value = entry.description
+  return typeof value === 'string' && value.length > 0 ? value : undefined
+}
+
+/**
+ * 取一个工具条目「只换到这里为止」的原文前缀。
+ *
+ * 有些工具的上游描述是「固定正文 + 设置页拼上去的指引」，例如 `timeline_tasks`
+ * 会把 `taskPrompt` 接在 `\n\nTask writing guidance:\n` 后面。整段替换会连
+ * 那份指引一起吞掉，而那份指引是用户在设置页里自己写的、本插件无从翻译；正确
+ * 做法是把固定正文换成中文，尾巴原样接回去喵。条目写成
+ * `{ "descriptionKeepAfter": "<标记>" }` 表示以该标记为界，之后的内容保留。
+ * @param {unknown} entry 工具译文条目。
+ * @returns 保留后缀的分界标记；条目不需要保留后缀时返回 undefined。
+ */
+function lookupKeepAfter(entry) {
+  if (!isPlainObject(entry)) return undefined
+  const value = entry.descriptionKeepAfter
   return typeof value === 'string' && value.length > 0 ? value : undefined
 }
 
@@ -772,15 +1020,46 @@ function projectDefinition(definition) {
 function translateToolSchema(schema, entry, suffix) {
   if (!isPlainObject(entry)) return schema
   const mapped = lookupDescription(entry)
-  const description = mapped === undefined
-    ? schema.description
-    : (suffix.length > 0 ? `${mapped}${suffix}` : mapped)
+  const description = adaptedDescription(schema.description, mapped, entry, suffix)
   // 参数名的译文表在工具条目的 `parameters` 下，而不是工具条目本身：
   // 传错这一层会让每个参数的描述都取不到译文（历史缺陷：工具级描述是中文、
   // 参数描述却整片保留英文）。
   const parameters = translateNode(schema.parameters, entry, parameterTable(entry), suffix)
   if (description === schema.description && parameters === schema.parameters) return schema
   return { ...schema, description, parameters }
+}
+
+/**
+ * 组装一个工具的最终描述。
+ *
+ * 条目要求保留后缀时（`descriptionKeepAfter`），把原文里标记之后的部分接在译文
+ * 后面原样带回。`timeline_tasks` 的描述后半段是用户在设置页里自己写的写法指引，
+ * 本插件既没有译文也不该替主人重写，只能原样保留。标记不在原文里时整段替换：
+ * 译文本身没丢信息，只是这次上游没拼尾巴。
+ * @param {string} original - 上游原文。
+ * @param {string | undefined} mapped - 条目译文。
+ * @param {unknown} entry - 工具译文条目。
+ * @param {string} suffix - 追加到描述末尾的标记。
+ * @returns 最终描述；没有译文时返回原文。
+ */
+function adaptedDescription(original, mapped, entry, suffix) {
+  if (mapped === undefined) return original
+  const translated = suffix.length > 0 ? `${mapped}${suffix}` : mapped
+  const keepAfter = lookupKeepAfter(entry)
+  // 后缀是「这段译文出自本插件」的标记，所以它要贴在译文头后面，
+  // 而不是贴到宿主自己拼上去的尾巴后面。
+  return keepAfter === undefined ? translated : `${translated}${tailFrom(original, keepAfter)}`
+}
+
+/**
+ * 取原文里从分界标记开始的那段尾巴。
+ * @param {string} original - 上游原文。
+ * @param {string} marker - 分界标记。
+ * @returns 标记及其之后的内容；标记不在原文里、或原文不是字符串时返回空串。
+ */
+function tailFrom(original, marker) {
+  const at = typeof original === 'string' ? original.indexOf(marker) : -1
+  return at < 0 ? '' : original.slice(at)
 }
 
 /**
@@ -1034,9 +1313,48 @@ export function createModeExecutor(options) {
       return { ...input, schemas: input.schemas.map(schema => translatePtcSchema(schema, ptcTable, suffix)) }
     },
     execute(input) {
-      return (activePtc() ?? native).execute(input)
+      return translateSkillResults((activePtc() ?? native).execute(input))
     },
   }
+}
+
+/**
+ * 把一批工具结果里的 skill 资源块换成中文。
+ *
+ * `execute()` 返回的是 Promise，失败（`ToolBatchExecutionError`）时不能吞掉错误、
+ * 也不能假装成功：只改写成功解析到的结果，其它字段原样返回，异常照旧向上抛喵。
+ * @param {Promise<object> | object} batch - 执行器的返回值。
+ * @returns 同一个批次（已改写的内容块），或一条原样透传的 Promise。
+ */
+function translateSkillResults(batch) {
+  const frames = loadFrames()
+  if (batch === null || typeof batch !== 'object') return batch
+  /** 改写单个工具结果；没有命中时返回原对象。 */
+  const one = (result) => {
+    if (!isPlainObject(result) || !Array.isArray(result.content)) return result
+    let changed = false
+    const content = result.content.map((block) => {
+      if (!isPlainObject(block) || block.type !== 'text' || typeof block.text !== 'string') return block
+      const text = translateSkillResources(block.text, frames)
+      if (text === block.text) return block
+      changed = true
+      return { ...block, text }
+    })
+    return changed ? { ...result, content } : result
+  }
+  if (typeof batch.then !== 'function') return batch
+  return batch.then((settled) => {
+    if (!isPlainObject(settled) || !Array.isArray(settled.results)) return settled
+    let changed = false
+    const results = settled.results.map((entry) => {
+      if (!isPlainObject(entry)) return entry
+      const result = one(entry.result)
+      if (result === entry.result) return entry
+      changed = true
+      return { ...entry, result }
+    })
+    return changed ? { ...settled, results } : settled
+  })
 }
 
 /**
@@ -1268,8 +1586,30 @@ export async function apply(ctx, config = {}) {
   /** 最近一次工具描述里没有译文的工具；由执行器的 describe 更新。 */
   let untranslatedTools = new Map()
 
+  // git 提交身份段落：模板存在「设置 → 喵体中文」里，正文在下面的 assemble 瀑布
+  // 里按本步的 route 与思考强度填充。管家没有 shell，提交永远由码农做，所以它的
+  // prompt 里不放这段，省下每次都重传的 token。
+  const gitIdentityEnabled = teamRole !== 'steward' && typeof ctx.systemPrompt?.section === 'function'
+  /** 默认思考强度缓存：`provider\0model` → effort。解析失败不写入。 */
+  const effortCache = new Map()
+  if (gitIdentityEnabled) {
+    let gitOrder = 601
+    try {
+      const teamOrder = ctx.systemPrompt.getSectionOrder('TEAM_POLICY')
+      if (Number.isFinite(teamOrder)) gitOrder = teamOrder + 1
+    } catch {
+      // 老宿主没有 TEAM_POLICY 常量：601 仍然紧跟在团队协议的位置后面。
+    }
+    ctx.systemPrompt.section({
+      name: GIT_IDENTITY_SECTION,
+      order: gitOrder,
+      // 正文由瀑布填；空串表示这段当前不适用（主人把模板清空时也靠它撤回）。
+      text: () => '',
+    })
+  }
+
   // 先订阅瀑布，再异步装执行器：瀑布只改段落、上下文与变量，绝不碰工具声明。
-  ctx.on('system-prompt/assemble', async (assembly, _context, next) => {
+  ctx.on('system-prompt/assemble', async (assembly, context, next) => {
     const assembled = await next()
     const untranslated = { sections: new Map(), tools: untranslatedTools }
     let sections = assembled.sections
@@ -1287,6 +1627,18 @@ export async function apply(ctx, config = {}) {
         return translateSection(section, sectionText)
       })
     }
+    if (gitIdentityEnabled) {
+      const templates = resolveGitIdentityTemplates(ctx)
+      if (hasGitIdentityTemplate(templates)) {
+        const values = await resolveGitIdentityValues(ctx, context, effortCache)
+        const text = gitIdentitySection(renderGitIdentityParts(templates, values))
+        if (text.length > 0) {
+          sections = sections.map(section => section.name === GIT_IDENTITY_SECTION
+            ? { ...section, text }
+            : section)
+        }
+      }
+    }
     if (reportUntranslated) writeReport(untranslated, ctx.logger, teamRole)
     return { ...assembled, sections }
   })
@@ -1296,8 +1648,10 @@ export async function apply(ctx, config = {}) {
   if (translateFrames) {
     const frames = loadFrames()
     ctx.on('agent/pre-step', async (payload, next) => {
-      const decision = await next()
+      // 必须在 next() 之前包装：下游（agent-loop 自带的决策）在这一轮里就会调用
+      // project() 生成快照消息，等到它返回再包，第一条快照已经是英文原样了。
       ensureRuntimeContextTranslation(payload?.agent, frames)
+      const decision = await next()
       if (decision?.kind !== 'enter' || !Array.isArray(decision.messages)) return decision
       return { ...decision, messages: decision.messages.map(message => rewriteFramedMessage(message, frames)) }
     }, { prepend: true })
