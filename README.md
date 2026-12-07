@@ -2,6 +2,17 @@
 
 DSH 的「喵体中文」插件包：五个 agent preset、一个官方设置页分区，以及管家 / 码农 / 可行性探针 / 独立校验者的团队流程。默认走 PTC 编码模式（模型写 `run_code` 程序调工具），可在设置页一键切回原生模式。
 
+# 安装方法
+
+```
+# 假设此文件夹与deepseek-harness文件夹同级
+# cd 到deepseek-harness文件夹
+gaming pnpm dsh plugin --profile web add ../dsh-zh-meow # 这样就完成了安装
+# 这里以gaming开头的原因是，我推荐在沙箱环境中使用deepseek-harness（比如我直接用亲自包装了bwrap的，用于隔离游戏的gaming命令），后面就是比较传统的pnpm dsh plugin -- profile web add这种吟唱了。
+# 由于这里不需要开本地反代，所以你没必要上什么类似NODE_USE_SYSTEM_CA=1之类的环境变量黑科技。但这玩意还是挺好用的。
+# 之后你需要去deepseek-harness里面，把默认preset从标准调整成标准猫娘（标准猫娘插件会默认屏蔽标准模式，这不是什么坏事所以我没调这个行为）
+```
+
 ## 五个 preset
 
 | preset | 用途 |
