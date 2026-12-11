@@ -39,11 +39,18 @@ window.__ModuleLoader__.load({
     const DEFAULT_LIVE_COMPACT = {
       enabled: false,
       keepRounds: 3,
+      summarizeMode: 'model',
       min: { ratio: 0.15, limit: 20000, isCap: false },
       chunkMax: { ratio: 0.25, limit: 32000, isCap: true },
       pointer: { ratio: 0.3, limit: 32000, isCap: true },
       stop: { ratio: 0.7, limit: 650000, isCap: true },
     }
+
+    // 喵切设置入口暂时隐藏：压缩力度仍在打磨（当前实现每轮只切一刀、
+    // 单刀上限偏小，压制不住上下文增长）。先把设置页的「上下文压缩」分区
+    // 收起来，引擎侧 enabled 默认 false 不会切。日后打磨好，把下面这行改回
+    // true 即可恢复入口，其余代码原样保留。
+    const SHOW_LIVE_COMPACT_SECTION = false
 
     const DICTS = {
       zh: {
@@ -92,6 +99,10 @@ window.__ModuleLoader__.load({
         liveCompactEnabled: '启用轮末小切（默认关闭）',
         liveCompactHint: '开启后，每轮结束后在本机检查上下文：超过启动线时，把老区间里能安全收短的长工具输出换成一张摘录卡，不调模型、不改已缓存的前缀。最近几轮工具结果和真实用户消息永远不会被切；超过停切线时交给官方大压缩。原版、码农、管家三个 preset 生效；探针与校验者仍用官方压缩。',
         liveCompactNoBackup: '注意：本实现不落盘备份被切掉的原文，省略的正文找不回来。',
+        liveCompactSummarizeMode: '摘要方式',
+        liveCompactSummarizeModel: '模型摘要（调 LLM 区分需求/反馈）',
+        liveCompactSummarizeRules: '纯规则摘录（零成本）',
+        liveCompactSummarizeModeHint: '模型摘要：切的时候调 LLM 判断用户消息是「增加需求」还是「思维反馈」，需求保留成独立消息，反馈与思考压缩进卡片；模型失败时自动回退纯规则摘录。纯规则摘录：不调模型，按固定规则压缩，零成本。',
         liveCompactThresholds: '阈值参数',
         liveColLine: '阈值',
         liveColRatio: '比例（% 窗口）',
@@ -172,6 +183,10 @@ window.__ModuleLoader__.load({
         liveCompactEnabled: 'Enable end-of-turn mini cuts (off by default)',
         liveCompactHint: 'When enabled, after each turn the plugin checks the context locally: past the start line it swaps long tool outputs in older spans for an excerpt card — no model call, and the cached prefix is never rewritten. The newest tool rounds and genuine user messages are never cut; past the stop line the official big compaction takes over. Applies to the vanilla, coder, and steward presets; probe and verifier keep the stock compaction.',
         liveCompactNoBackup: 'Note: this implementation keeps no backup of cut text; omitted content cannot be recovered.',
+        liveCompactSummarizeMode: 'Summarization mode',
+        liveCompactSummarizeModel: 'Model summary (LLM tells needs/feedback apart)',
+        liveCompactSummarizeRules: 'Rule-based excerpt (zero cost)',
+        liveCompactSummarizeModeHint: 'Model summary: the cut calls the LLM to tell whether a user message adds a requirement or is feedback; needs are kept as standalone messages, feedback and thinking go into the card. Falls back to rule-based excerpt on failure. Rule-based: no model call, compresses by fixed rules, zero cost.',
         liveCompactThresholds: 'Thresholds',
         liveColLine: 'Line',
         liveColRatio: 'Ratio (% of window)',
@@ -329,6 +344,7 @@ window.__ModuleLoader__.load({
         keepRounds: Number.isSafeInteger(liveCompactRaw.keepRounds) && liveCompactRaw.keepRounds > 0
           ? liveCompactRaw.keepRounds
           : DEFAULT_LIVE_COMPACT.keepRounds,
+        summarizeMode: liveCompactRaw.summarizeMode === 'rules' ? 'rules' : 'model',
         min: normalizeLine('min'),
         chunkMax: normalizeLine('chunkMax'),
         pointer: normalizeLine('pointer'),
@@ -476,7 +492,7 @@ window.__ModuleLoader__.load({
           h('div', { style: hintStyle }, t('mergeReadWriteHint')),
         ),
 
-        h('section', { style: sectionStyle },
+        SHOW_LIVE_COMPACT_SECTION ? h('section', { style: sectionStyle },
           h('div', { style: titleStyle }, t('liveCompact')),
           h('div', { style: rowStyle },
             h('input', {
@@ -488,6 +504,20 @@ window.__ModuleLoader__.load({
             h('span', { style: labelStyle }, t('liveCompactEnabled')),
           ),
           h('div', { style: hintStyle }, t('liveCompactHint')),
+          h('div', { style: rowStyle },
+            h('span', { style: { ...labelStyle, minWidth: '132px', flexShrink: 0 } }, t('liveCompactSummarizeMode')),
+            h('select', {
+              key: `live-summarize-mode-${snapshot.revision}`,
+              value: liveCompact.summarizeMode,
+              disabled: !writable || !liveCompact.enabled,
+              style: { ...inputStyle, minWidth: '220px' },
+              onChange: (event) => { updateLiveCompact({ summarizeMode: event.target.value }) },
+            },
+              h('option', { value: 'model' }, t('liveCompactSummarizeModel')),
+              h('option', { value: 'rules' }, t('liveCompactSummarizeRules')),
+            ),
+          ),
+          h('div', { style: hintStyle }, t('liveCompactSummarizeModeHint')),
           h('div', { style: { ...hintStyle, marginTop: '4px' } }, t('liveCompactNoBackup')),
           h('div', { style: { ...titleStyle, fontSize: '12px', marginTop: '6px' } }, t('liveCompactThresholds')),
           h('div', { style: liveGridStyle },
@@ -517,7 +547,7 @@ window.__ModuleLoader__.load({
             ),
           ),
           h('div', { style: hintStyle }, t('liveCompactThresholdsHint')),
-        ),
+        ) : null,
 
         h('section', { style: sectionStyle },
           h('div', { style: titleStyle }, t('gitIdentity')),

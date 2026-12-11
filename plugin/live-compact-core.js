@@ -53,6 +53,8 @@ export const DEFAULT_LIVE_COMPACT = Object.freeze({
   enabled: false,
   keepRounds: 3,
   chunkMin: 1000,
+  /** 摘要模式：'model' 调 LLM 判断保留内容（失败回退规则），'rules' 纯规则摘录。 */
+  summarizeMode: 'model',
   /** 启动线：上下文达到多少才开始检查。默认窗口 15%，数量 2 万当下限。 */
   min: Object.freeze({ ratio: 0.15, limit: 20000, isCap: false }),
   /** 单刀上限：一刀最多包含的 token 数。默认窗口 25%，数量 3.2 万当上限。 */
@@ -176,6 +178,7 @@ export function normalizeLiveCompactConfig(raw) {
     enabled: source.enabled === true,
     keepRounds: Math.max(1, positiveInt(source.keepRounds, DEFAULT_LIVE_COMPACT.keepRounds)),
     chunkMin,
+    summarizeMode: source.summarizeMode === 'rules' ? 'rules' : 'model',
     min: normalizeLine(source.min, DEFAULT_LIVE_COMPACT.min),
     chunkMax: {
       ...chunkMaxLine,
@@ -262,6 +265,7 @@ export function buildItems(session, estimate) {
       checkpoint: false,
       isGenuineUserBoundary: false,
       pluginNotice: false,
+      hasAttachment: false,
       text,
       callCount: 0,
       isError: false,
@@ -275,6 +279,11 @@ export function buildItems(session, estimate) {
       item.pluginNotice = hostInjected
       item.isGenuineUserBoundary = !item.checkpoint && !hostInjected
       item.type = 'user'
+      // 附件检测：content 里有非 text 块（image/file 等）就算带附件。
+      // 带附件的节点会让切点前移到它，保护「我传了附件」这类语义。
+      item.hasAttachment = Array.isArray(message?.content) && message.content.some(
+        block => block && typeof block === 'object' && block.type !== 'text',
+      )
     } else if (event.type === 'assistant/message') {
       const calls = Array.isArray(message?.content)
         ? message.content.filter(block => block && block.type === 'tool-call')
@@ -370,9 +379,10 @@ export function spanTokens(items, start, end) {
  *
  * 顺序：
  *   1. 总量低于 minTokens 或高于 stopLineTokens：不切。
- *   2. 主切：在最后一条真实用户消息与最新卡片之后、最近 keepRounds 个
- *      已结束工具轮之前的老区间里，从区间尾部向前扩到 chunkMax；不足
- *      chunkMin 就放弃主切。区间含真实用户消息或卡片时直接否决。
+ *   2. 主切：从最新卡片之后的第一条用户消息（或带附件的节点）开始，到
+ *      最近 keepRounds 个已结束工具轮之前为止，从区间尾部向前扩到
+ *      chunkMax；不足 chunkMin 就放弃主切。区间允许含用户消息（交给
+ *      模型判断），但禁止穿过已有卡片。
  *   3. 指针切（兜底）：主切不成时，从最新一轮往回看，找到含超过
  *      pointerTokens 的成功工具结果的轮，整轮作为一刀（卡片只留指针行）。
  *      失败结果不触发指针切。
@@ -387,13 +397,34 @@ export function selectCut(items, config) {
   if (total > cfg.stopLineTokens) return null
   if (!Array.isArray(items) || items.length === 0) return null
 
-  let lastUser = -1
+  // 找到最新卡片位置（floor）。
   let floor = -1
   for (let index = 0; index < items.length; index += 1) {
-    if (items[index].isGenuineUserBoundary) lastUser = index
     if (items[index].checkpoint) floor = index
   }
-  const lowerBound = Math.max(0, floor + 1, lastUser + 1)
+
+  // 切点：floor 之后的第一条真实用户消息。主人设计——用户卡片本身保留
+  // （切区间从它「之后」开始），切区间内的用户消息交给模型判断是「增加需求」
+  // 还是「思维反馈」。宿主注入消息（runtime-context / skill-catalog）不算
+  // 用户对话，不触发切点。
+  // 附件保护：floor 到第一条用户消息之间若出现带附件的节点，切点前移到该
+  // 附件（包含它），避免用户说「我传了附件」但附件被切掉语义丢失。
+  let cutStart = -1
+  let cutUserIndex = -1
+  for (let index = floor + 1; index < items.length; index += 1) {
+    const item = items[index]
+    if (item.hasAttachment) {
+      cutStart = index
+      cutUserIndex = index
+      break
+    }
+    if (item.isGenuineUserBoundary) {
+      cutUserIndex = index
+      cutStart = index + 1  // 用户卡片保留，切区间从它之后开始
+      break
+    }
+  }
+  if (cutStart < 0) return null
 
   const rounds = findToolRounds(items)
   const kept = rounds.slice(-Math.max(1, cfg.keepRounds))
@@ -401,25 +432,28 @@ export function selectCut(items, config) {
 
   // ── 主切 ────────────────────────────────────────────────────────────────
   const end = keepStart - 1
-  if (end >= lowerBound) {
+  if (end >= cutStart) {
     let start = end
     let tokens = items[end].tokens || 0
-    while (start - 1 >= lowerBound && tokens + (items[start - 1].tokens || 0) <= cfg.chunkMax) {
+    // 从 end 向前扩：每次把 start-1 位置的 tokens 加入区间，直到超过
+    // chunkMax 或到达 cutStart。先取值再移动 start，避免越界读 items[-1]
+    // （cutStart 为 0 时旧写法会炸）。
+    while (start - 1 >= cutStart) {
+      const prevTokens = items[start - 1].tokens || 0
+      if (tokens + prevTokens > cfg.chunkMax) break
       start -= 1
-      tokens += items[start - 1].tokens || 0
+      tokens += prevTokens
     }
-    // 扩出来的区间可能跨过用户消息或旧卡片（lowerBound 已挡不住中间的
-    // 宿主注入位之外的情况——这里 lowerBound 只保证下界，中间仍可能有
-    // 卡片在 floor 之上、lastUser 之下）。逐个否决。
+    // 放宽：切区间允许含用户消息（交给模型处理），但仍禁止穿过已有卡片。
     let blocked = false
     for (let index = start; index <= end; index += 1) {
-      if (items[index].checkpoint || items[index].isGenuineUserBoundary) { blocked = true; break }
+      if (items[index].checkpoint) { blocked = true; break }
     }
     if (!blocked && tokens >= cfg.chunkMin) {
       // 起点前移直到配对平衡。
       while (start <= end && !spanBalanced(items, start, end)) start += 1
       if (start <= end && spanTokens(items, start, end) >= cfg.chunkMin) {
-        return { start, end, tokens: spanTokens(items, start, end), pointerOnly: false }
+        return { start, end, tokens: spanTokens(items, start, end), pointerOnly: false, cutUserIndex }
       }
     }
   }
@@ -427,7 +461,7 @@ export function selectCut(items, config) {
   // ── 指针切（兜底）─────────────────────────────────────────────────────
   for (let round = kept.length - 1; round >= 0; round -= 1) {
     const { start, end: roundEnd } = kept[round]
-    if (start < lowerBound) continue
+    if (start < cutStart) continue
     for (let index = roundEnd; index >= start; index -= 1) {
       const item = items[index]
       if (item.type !== 'tool-result') continue

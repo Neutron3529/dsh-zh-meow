@@ -31,6 +31,7 @@ import {
   resolveLineThreshold,
   selectCut,
 } from './live-compact-core.js'
+import { summarizeWithModel } from './live-compact-summarize.js'
 
 /** 等待轮末维护的上限（毫秒）：超时不阻塞下一步，维护继续在后台跑。 */
 const MAINTENANCE_WAIT_MS = 10000
@@ -283,12 +284,29 @@ export default class MeowLiveCompact extends BasicCompactionEngine {
       return
     }
 
-    // ── 建卡 ──────────────────────────────────────────────────────────────
-    const card = buildCard(items, cut.start, cut.end, {
-      pointerTokens,
-      pointerOnly: cut.pointerOnly === true,
-    })
-    if (!card.ok) return
+    // ── 建卡：按 summarizeMode 选模型摘要或规则摘录 ────────────────────────
+    // 模型模式：调 LLM 区分「增加需求」与「思维反馈」，失败回退规则摘录。
+    // 规则模式：纯本机 buildCard，零成本。
+    let cardText = ''
+    let preservedNeeds = []
+    if (settings.summarizeMode === 'model') {
+      const modelResult = await summarizeWithModel(
+        this.ctx, items, cut.start, cut.end, agent,
+      )
+      if (modelResult.ok) {
+        cardText = modelResult.summary
+        preservedNeeds = modelResult.preserve
+      }
+    }
+    if (cardText.trim().length === 0) {
+      // 规则模式，或模型失败/无产出：回退纯规则摘录保底。
+      const card = buildCard(items, cut.start, cut.end, {
+        pointerTokens,
+        pointerOnly: cut.pointerOnly === true,
+      })
+      if (!card.ok) return
+      cardText = card.text
+    }
     // 宿主在读取会话时校验 user/message 必须携带非空 id（见 dsh-session 的
     // assertMessageEventShape）：缺 id 的卡片会让整个会话校验失败、无法读取，
     // 对话直接「死掉」。官方 createUserMessage 也是发一个 UUID 当消息身份；
@@ -296,7 +314,7 @@ export default class MeowLiveCompact extends BasicCompactionEngine {
     const checkpointMessage = Object.freeze({
       id: randomUUID(),
       role: 'user',
-      content: Object.freeze([{ type: 'text', text: card.text }]),
+      content: Object.freeze([{ type: 'text', text: cardText }]),
       source: Object.freeze({ kind: MEOW_CHECKPOINT_KIND }),
     })
     const cardTokens = this.ctx.tokenMeter.estimateMessage(checkpointMessage)
@@ -314,6 +332,30 @@ export default class MeowLiveCompact extends BasicCompactionEngine {
       shadowedSeqs: [...selected],
       shadowedTokenCount: shadowedTokens,
     })
+    // 第一次 replace：用户卡片 → 「原文 + 新增需求」。主人确认允许直接编辑
+    // 用户第一条内容——新增需求跟正常需求合在一起是安全的。没有需求时跳过，
+    // 用户卡片保持原样。source.kind 保持 'user'，它仍是真实用户边界。
+    const needsText = preservedNeeds
+      .filter((n) => n && typeof n.text === 'string' && n.text.trim().length > 0)
+      .map((n) => n.text.trim())
+      .join('\n')
+    if (needsText.length > 0 && cut.cutUserIndex >= 0 && cut.cutUserIndex < items.length) {
+      const userItem = items[cut.cutUserIndex]
+      const userSeq = userItem.seq
+      const mergedText = `${userItem.text}\n\n[新增需求]\n${needsText}`
+      session.append('user/message', Object.freeze({
+        id: randomUUID(),
+        role: 'user',
+        content: Object.freeze([{ type: 'text', text: mergedText }]),
+        source: Object.freeze({ kind: 'user' }),
+      }), {
+        surfaceOp: { op: 'replace', startSeq: userSeq, endSeq: userSeq },
+        sourceEventSeqs: [userSeq],
+      })
+    }
+
+    // 第二次 replace：切区间 → 压缩卡片。用户卡片已在第一次 replace 里处理，
+    // 不在切区间内，两次 replace 的 seq 互不重叠。
     session.append('user/message', checkpointMessage, {
       surfaceOp: { op: 'replace', startSeq: selected[0], endSeq: selected[selected.length - 1] },
       sourceEventSeqs: [...selected],

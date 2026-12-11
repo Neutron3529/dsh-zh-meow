@@ -295,7 +295,7 @@ test('selectCut 超过停切线不切，交给官方大压缩', () => {
   assert.equal(selectCut(items, { ...BASE_CONFIG, totalTokens: 700000 }), null)
 })
 
-test('selectCut 主切不越过用户消息，且保留最近 keepRounds 轮', () => {
+test('selectCut 主切从用户消息之后开始，且保留最近 keepRounds 轮', () => {
   const session = makeSession([
     userMsg('任务开始'),
     ...round('old-1', 'x'.repeat(100), { tokens: 1000 }),
@@ -309,10 +309,12 @@ test('selectCut 主切不越过用户消息，且保留最近 keepRounds 轮', (
   assert.ok(cut)
   assert.equal(cut.pointerOnly, false)
   // 下标：0=用户；1..4=两个老轮；5..10=最近三轮。
-  // 起点必须在用户消息之后（下标 1），终点在最近 3 轮之前（下标 4）。
+  // 新设计：用户卡片保留（下标 0 在切区间外），切点从用户消息之后开始
+  // （下标 1），终点在最近 3 轮之前（下标 4）。
   assert.equal(cut.start, 1)
   assert.equal(cut.end, 4)
-  assert.equal(items[cut.start].isGenuineUserBoundary, false)
+  assert.equal(items[0].isGenuineUserBoundary, true)
+  assert.ok(cut.start > 0, '切点必须在用户卡片之后')
 })
 
 test('selectCut 老区间不足 chunkMin 时不切', () => {

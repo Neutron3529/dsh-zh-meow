@@ -92,10 +92,12 @@ const LiveLine = z.object({
   isCap: z.boolean().default(true),
 })
 
-/** 单条喵切（轮末小切）的配置：总开关、保留轮数与四条阈值线。 */
+/** 单条喵切（轮末小切）的配置：总开关、保留轮数、摘要模式与四条阈值线。 */
 const LiveCompact = z.object({
   enabled: z.boolean().default(false),
   keepRounds: z.number().step(1).min(1).default(DEFAULT_LIVE_COMPACT.keepRounds),
+  /** 摘要模式：'model' 调 LLM（失败回退规则摘录），'rules' 纯规则摘录。 */
+  summarizeMode: z.string().default(DEFAULT_LIVE_COMPACT.summarizeMode),
   min: LiveLine.default({ ...DEFAULT_LIVE_COMPACT.min }),
   chunkMax: LiveLine.default({ ...DEFAULT_LIVE_COMPACT.chunkMax }),
   pointer: LiveLine.default({ ...DEFAULT_LIVE_COMPACT.pointer }),
