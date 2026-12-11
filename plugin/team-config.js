@@ -23,6 +23,16 @@
  *     `dsh.meow`。组装提示词时用当前会话的 route 与思考强度填充，拼成
  *     `user.name` 与 `user.email` 并写成 `meow:git-identity` 段落；三个模板全空表示
  *     不给模型任何 git 提交身份提示。见 `./git-identity.js`。
+ *   - `blockingEnabled` / `completionEnabled` 分别控制「阻塞音」（AI 调用需要用户
+ *     交互的工具：ask_user_question、exit_plan_mode、审批）与「完成音」（主会话
+ *     结束时）的浏览器播放开关，默认都关闭。子代理结束不提示，只有主会话（lead）
+ *     结束才提示完成音。
+ *   - `blockingFile` / `completionFile` 是可选的播放文件路径（本机路径：相对插件
+ *     文件夹或绝对路径）：填写后对应提醒播放该音频文件；留空则播放内置默认合成音
+ *     （完成音为卡门序曲）。宿主侧 /meow-audio 路由负责把路径解析成插件文件夹内的
+ *     文件返回音频，文件不存在或解码失败时浏览器侧回落合成音。
+ *   - `blockingVolume` / `completionVolume` 是各自提醒音的音量倍数（0.1～4，默认 2）：
+ *     播放时峰值音量乘上它，设置页保存后即时生效。
  *
  * 管家自己没有可写字段：它的模型与思考强度由 DSH 的会话模型选择器决定，
  * 子 agent 的「继承」就是继承管家当前的 route 与 effort。
@@ -77,6 +87,12 @@ export const Config = z.object({
   gitUserName: z.string().default(DEFAULT_GIT_IDENTITY.userName).volatile(),
   gitEmailLocal: z.string().default(DEFAULT_GIT_IDENTITY.emailLocal).volatile(),
   gitEmailDomain: z.string().default(DEFAULT_GIT_IDENTITY.emailDomain).volatile(),
+  blockingEnabled: z.boolean().default(false).volatile(),
+  blockingFile: z.string().default('').volatile(),
+  blockingVolume: z.number().min(0.1).max(4).default(2).volatile(),
+  completionEnabled: z.boolean().default(false).volatile(),
+  completionFile: z.string().default('').volatile(),
+  completionVolume: z.number().min(0.1).max(4).default(2).volatile(),
 })
 
 /**
@@ -176,6 +192,37 @@ export default class MeowTeamConfig extends Service {
       userName: read(this.config.gitUserName.get(), DEFAULT_GIT_IDENTITY.userName),
       emailLocal: read(this.config.gitEmailLocal.get(), DEFAULT_GIT_IDENTITY.emailLocal),
       emailDomain: read(this.config.gitEmailDomain.get(), DEFAULT_GIT_IDENTITY.emailDomain),
+    }
+  }
+
+  /** 音量倍数归一化：非法/越界回落到默认 2。 */
+  clampVolume(value) {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0.1 && value <= 4 ? value : 2
+  }
+
+  /**
+   * 阻塞音提醒配置（问答/审批交互时播放）。
+   * @returns {{ enabled: boolean, file: string, volume: number }}
+   */
+  blockingSound() {
+    const file = this.config.blockingFile.get()
+    return {
+      enabled: this.config.blockingEnabled.get() === true,
+      file: typeof file === 'string' ? file.trim() : '',
+      volume: this.clampVolume(this.config.blockingVolume.get()),
+    }
+  }
+
+  /**
+   * 完成音提醒配置（主会话结束时播放）。
+   * @returns {{ enabled: boolean, file: string, volume: number }}
+   */
+  completionSound() {
+    const file = this.config.completionFile.get()
+    return {
+      enabled: this.config.completionEnabled.get() === true,
+      file: typeof file === 'string' ? file.trim() : '',
+      volume: this.clampVolume(this.config.completionVolume.get()),
     }
   }
 }

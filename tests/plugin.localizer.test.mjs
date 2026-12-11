@@ -32,7 +32,7 @@ const toolTable = loadTranslations().tools
  */
 async function assemble(presentation, config = {}) {
   const listeners = []
-  await apply({ on: (name, handler) => { listeners.push({ name, handler }) }, logger: { warn() {} } }, config)
+  await apply({ on: (name, handler) => { listeners.push({ name, handler }) }, logger: { warn() {} }, inject: () => undefined }, config)
   const found = listeners.find(listener => listener.name === 'system-prompt/assemble')
   assert.ok(found, '插件必须注册 system-prompt/assemble 处理器')
   const full = {

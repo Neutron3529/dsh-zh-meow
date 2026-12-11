@@ -208,7 +208,7 @@ test('时间上下文三行都换成中文，时区与耗时原样保留', () =>
  */
 async function preStepHandler(agent) {
   const listeners = []
-  await apply({ on: (name, handler) => { listeners.push({ name, handler }) }, logger: { warn() {} } }, {})
+  await apply({ on: (name, handler) => { listeners.push({ name, handler }) }, logger: { warn() {} }, inject: () => undefined }, {})
   const found = listeners.find(listener => listener.name === 'agent/pre-step')
   assert.ok(found, '插件必须注册 agent/pre-step 处理器')
   return { handler: found.handler, agent }

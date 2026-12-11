@@ -42,6 +42,8 @@ async function runApply(config, service) {
       },
     },
     get: (name) => name === 'meowTeam' ? service : undefined,
+    // webServer 延迟注入：测试环境没有 webServer，回调不触发，返回 noop。
+    inject: () => undefined,
   }
   await apply(ctx, config)
   return { sections, listeners }
@@ -101,6 +103,57 @@ test('团队配置声明 DeepSeek 前缀续写字段', () => {
   assert.match(source, /deepseekPrefixRules: z\.array\(PrefixRule\)\.default\(DEFAULT_PREFIX_RULES\)\.volatile\(\)/)
   assert.match(source, /deepseekPrefixBaseURL: z\.string\(\)\.default\(DEFAULT_BASE_URL\)\.volatile\(\)/)
   assert.match(source, /deepseekPrefix\(\) \{/)
+})
+
+test('团队配置声明交互声音提醒字段：默认关闭、volatile、getter 严格判 true', () => {
+  const source = readFileSync(join(root, 'plugin', 'team-config.js'), 'utf8')
+  // 阻塞音/完成音分开：开关默认关闭、volatile。
+  assert.match(source, /blockingEnabled: z\.boolean\(\)\.default\(false\)\.volatile\(\)/)
+  assert.match(source, /completionEnabled: z\.boolean\(\)\.default\(false\)\.volatile\(\)/)
+  // 播放文件地址：可选字符串、volatile。
+  assert.match(source, /blockingFile: z\.string\(\)\.default\(''\)\.volatile\(\)/)
+  assert.match(source, /completionFile: z\.string\(\)\.default\(''\)\.volatile\(\)/)
+  // 音量倍数：volatile、默认 2、范围 0.1～4。
+  assert.match(source, /blockingVolume: z\.number\(\)\.min\(0\.1\)\.max\(4\)\.default\(2\)\.volatile\(\)/)
+  assert.match(source, /completionVolume: z\.number\(\)\.min\(0\.1\)\.max\(4\)\.default\(2\)\.volatile\(\)/)
+  // getter 严格判 true。
+  assert.match(source, /blockingEnabled\.get\(\) === true/)
+  assert.match(source, /completionEnabled\.get\(\) === true/)
+  // 分开读取的服务方法。
+  assert.match(source, /blockingSound\(\) \{/)
+  assert.match(source, /completionSound\(\) \{/)
+})
+
+test('客户端声明交互声音监听器：三个交互事件 + 合成音 + 主会话过滤 + 音量', () => {
+  const source = readFileSync(join(root, 'client', 'index.js'), 'utf8')
+  // 问答与审批是 waterfall：播完必须 next() 委托官方 UI，对模型透明。
+  // 问答监听器是 async：播放 → await 答案 → finally 停止音乐。
+  assert.match(source, /ctx\.remote\.\$on\('user-questions\/request', async function \(request, next\)/)
+  assert.match(source, /ctx\.remote\.\$on\('approval\/request', function \(request, next\)/)
+  // 对话结束是 emit：running true→false 且只提示主会话。
+  assert.match(source, /ctx\.remote\.\$on\('api-session\/status'/)
+  assert.match(source, /ctx\.remote\.\$on\('api-session\/added'/)
+  assert.match(source, /mainSessions\.has\(sessionId\)/)
+  // 声音用 Web Audio 合成双音乐（阻塞 / 完成两首），不依赖音频文件与服务端。
+  assert.match(source, /function playAlertMelody\(volume = 2, type = 'completion'\)/)
+  // 阻塞音与完成音统一播放卡门序曲（主人要求），melody 不再按类型区分。
+  assert.match(source, /const melody = COMPLETION_MELODY/)
+  assert.match(source, /window\.AudioContext/)
+  // 停止机制：问答卡片关闭时停止音乐。
+  assert.match(source, /function stopAlertMelody\(\)/)
+  // 开关/文件/音量读 volatile 配置（阻塞/完成分开，readSoundConfig 按 prefix 取）。
+  assert.match(source, /readSoundConfig/)
+  // 播放文件路径：有文件播文件、无文件回落合成音。
+  assert.match(source, /function playAudioFile\(path, volume, type\)/)
+  assert.match(source, /config\.file !== ''/)
+  // 文件路径编码进 /meow-audio 路由 URL（宿主解析本机文件），非 2xx 直接回落。
+  assert.match(source, /\/meow-audio\/\$\{encodeURIComponent\(path\)\}/)
+  assert.match(source, /if \(!resp\.ok\) throw/)
+  assert.match(source, /playAlertMelody\(volume, type\)/)
+  // 音量通过 masterGain 节点放大。
+  assert.match(source, /master\.gain\.value = volume/)
+  // remote 在 inject 里声明。
+  assert.match(source, /inject: \['slots', 'locale', 'configForms', 'remote'\]/)
 })
 
 test('renderVerifierList 描述槽位、继承与空清单', () => {

@@ -51,10 +51,15 @@ test('不依赖第三方全家桶，也不把 inherit 当成配置值', () => {
   assert.ok(!config.includes("'inherit'"))
 })
 
-test('Host 入口是空插件，供裸包名 Loader 行使用', () => {
+test('Host 入口注册本机音频路由，供裸包名 Loader 行使用', () => {
   const entry = readFileSync(join(root, 'index.js'), 'utf8')
   assert.match(entry, /export const name = 'zh-meow-client-entry'/)
-  assert.match(entry, /export function apply\(\) \{\}/)
+  // 本机音频服务：延迟注入 webServer 注册 /meow-audio prefix route（CLI 下回调不触发）。
+  assert.match(entry, /ctx\.inject\(\['webServer'\]/)
+  assert.match(entry, /webCtx\.webServer\.register\(\{/)
+  assert.match(entry, /kind: 'prefix'/)
+  assert.match(entry, /path: MEOW_AUDIO_ROUTE_PREFIX/)
+  assert.match(entry, /serveAudioRequest\(new URL\(request\.url\)/)
 })
 
 test('设置页暴露 PTC 模式开关，配置服务默认开启', () => {

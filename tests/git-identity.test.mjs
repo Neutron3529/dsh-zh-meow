@@ -47,6 +47,8 @@ async function runApply(config, options = {}) {
       if (name === 'llm') return options.llm
       return undefined
     },
+    // webServer 延迟注入：测试环境没有 webServer，回调不触发，返回 noop。
+    inject: () => undefined,
   }
   await apply(ctx, config)
   return { sections, listeners }

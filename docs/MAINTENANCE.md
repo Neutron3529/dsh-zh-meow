@@ -8,13 +8,13 @@
 |---|---|
 | `cordis.patch.yml` | 五个 preset 与两个顶层宿主行（`zh-meow-client`、`meow-team-config`） |
 | `plugin/index.js` | 段落与工具描述中文化；PTC / 原生双模式执行器；`tools:ptc-merge-rw` 合并读写指引；`meow:team` 团队协议段落；`meow:git-identity` 提交身份段落；漏翻报告 |
-| `plugin/team-config.js` | Host 配置服务 `meowTeam`（schemastery Config，volatile 字段，含 `ptc`、`mergeReadWrite` 与 git 身份的 `gitUserName` / `gitEmailLocal` / `gitEmailDomain`） |
+| `plugin/team-config.js` | Host 配置服务 `meowTeam`（schemastery Config，volatile 字段，含 `ptc`、`mergeReadWrite`、`soundEnabled` 与 git 身份的 `gitUserName` / `gitEmailLocal` / `gitEmailDomain`） |
 | `plugin/git-identity.js` | git 提交身份的纯逻辑：占位符渲染、`user.name` / email 前后半拼接、身份值清洗、`meow:git-identity` 段落正文（可测，不 import DSH 包） |
 | `plugin/delegate.js` | 委派工具 `subagent_coder` / `subagent_verifier` / `subagent_probe`，探针前言 |
 | `plugin/cleanup.js` | 收尾清理工具 `meow_cleanup`：取工作区根、注册工具、渲染结果 |
 | `plugin/cleanup-core.js` | 清理的纯逻辑：路径校验、清单收集、keep、真删（可测，不 import DSH 包） |
 | `plugin/route.js` | 纯函数：设置里的 `model` / `effort` → `agentOptions` |
-| `client/index.js` | 手写 lazy-CJS 浏览器 bundle：设置页 |
+| `client/index.js` | 手写 lazy-CJS 浏览器 bundle：设置页；交互声音提醒监听器（问答 / 审批 / 主会话结束，Web Audio 合成音） |
 | `index.js` | Host 空入口，占裸包名 Loader 行 |
 | `plugin/locale/*.json` | 插件显示文案（设置 → 内置插件 的标题与描述，`meta.title` / `meta.description`）；`en.json` 是必需入口，其它语言按文件名识别 |
 | `data/*.json` | 中文译文数据（段落、工具描述、参数）；`frames.json` 是框架句替换表，含运行时上下文、通知与会话引用（`## Referenced sessions` 系列）的包装句 |

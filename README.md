@@ -37,6 +37,7 @@ gaming pnpm dsh plugin --profile web add ../dsh-zh-meow # 这样就完成了安�
 - **DeepSeek 前缀续写（Beta）**：总开关、动态 role 规则、OpenAI 兼容端点。
 - **码农**：模型、思考强度。
 - **独立校验者**：动态增删槽位；每个槽位可启用/停用，并配置模型、思考强度、校验模式。
+- **交互声音提醒**（默认关闭）：开启后，AI 调用需要主人交互的工具或主会话结束时浏览器播放提示音，见下面的「交互声音提醒」一节。
 
 模型与强度**留空表示继承** DSH 当前设置（子 agent 继承管家会话的 route / effort）。模型要覆盖时写成 `provider/model`，例如 `deepseek-official/deepseek-flash`。
 
@@ -146,6 +147,31 @@ DSH 的 agent 请求默认携带工具定义，所以这类请求会自动跳过
 - `run_code` 里嵌套的子调用沿用同一套策略与审批：外层程序的 `sandbox_permissions` 只对那一次完整执行生效，嵌套工具仍各自走策略。
 - **合并读写指引**（默认开启）：PTC 提示词里多一段 `tools:ptc-merge-rw`，说明写文件撞上 `cannot write "…": file changed since it was read — re-read the file, then retry` 时，就在同一个 `run_code` 程序里重新 `read` 再 `write`，不要把「读一次」和「写一次」拆成两次程序调用——拆开会让读到的全文进入对话，白白多一次全量缓存重传。`write` / `edit` 的 SDK 描述也各多一句同样的提醒。开关存在 `meow-team-config` 的 `mergeReadWrite` 字段（volatile），关掉后这段文字与那句提醒都不出现；原生模式本来没有这个指引，那里每条工具调用就是独立一轮，合并不起来。
 - 注意：这条指引**不承诺绕过任何检查**。读一个别的文件不会让目标文件变得可写——新鲜度只认同一个路径的读取记录，`read(README.md)` 之后再 `write(test)` 照样会被 stale read 拦下。
+
+## 交互声音提醒
+
+**默认关闭**：要去「设置 → 喵体中文 → 交互声音提醒」勾选「开启交互声音提醒」才生效。
+
+开启后，浏览器在以下时机播放一声温柔的「叮咚」提示音（Web Audio API 合成 E5→B5 上行，不依赖音频文件、不需要服务端传数据）：
+
+- AI 调用 `ask_user_question` 或 `exit_plan_mode`——需要主人回答问题或审查计划时；
+- AI 触发权限审批——sandbox 提权、工具权限、CUA 审批时；
+- 主会话（lead）结束——**子代理结束不提示**，只有 lead 结束才提示。
+
+阻塞音与完成音各自独立配置：开关、播放文件路径、音量倍数。**播放文件路径填本机路径**：相对插件文件夹（如 `双小提琴协奏曲：第二乐章 - 马思聪.flac`）或绝对路径（如 `/path/to/x.mp3`）；填了文件时提醒播放该文件，文件不存在、越界或解码失败时回落内置合成音（完成音为卡门序曲），留空则直接播放内置合成音。
+
+对模型完全透明：工具的流程、参数与结果都不变，声音只是给主人的额外提醒，让主人不盯屏幕也知道「该回到会话了」。
+
+实现要点：
+
+- 监听三个 DSH 转发事件：`user-questions/request` 与 `approval/request` 是 waterfall（播完 `next()` 委托官方 UI，官方问答/审批卡片照常出现）；`api-session/status` 是 emit（检测 running true→false 的转变）。
+- 主会话过滤：用 `api-session/added`（只发布 lead 会话，子代理不发布）维护主会话集合，`api-session/status` 只提示集合内的会话，子代理保持安静。插件刚加载还没学到集合时宁可多播不漏播主会话。
+- 去抖 500ms：一次交互可能同时触发多个事件，不重复播放、不叠音。
+- 开关读 volatile 配置 `soundEnabled`（`plugin/team-config.js`），保存即时生效，不需要重启宿主。
+- 本机音频文件服务：Host 入口（`index.js`，裸包名顶层行）用 `ctx.inject(['webServer'], ...)` 延迟注册 `/meow-audio` prefix route（`plugin/audio-server.js` 负责路径解析与 MIME；相对路径限定在插件文件夹内，防 `../` 与符号链接逃逸；绝对路径允许任意路径，属本机个人工具）。注册放顶层条目而不是 preset 作用域：五个 preset 都挂 `zh-meow-localizer`，放 preset 里会重复注册同一路由，webserver 对 duplicate 路径直接抛错。浏览器半侧 fetch `/meow-audio/<encodeURIComponent(path)>`，非 2xx 或解码失败一律回落合成音。
+- 浏览器音频策略阻止或 AudioContext 不可用时静默降级，绝不影响交互本身。
+
+生效方式：客户端代码（`client/index.js`）改动后刷新页面即可；服务端代码（`index.js`、`plugin/audio-server.js`）与服务端配置字段（`plugin/team-config.js`）改动需要重启宿主（`dsh web`）才会重新加载。
 
 ## 角色边界
 
