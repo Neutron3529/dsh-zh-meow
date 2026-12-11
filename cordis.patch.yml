@@ -15,6 +15,10 @@
 #
 # 工具组合与官方标准预设一致，只按角色调整工具开关与提示词。
 #
+# 压缩：原版 / 管家 / 码农三个 preset 的 compaction 组用本包的喵切
+# （plugin/live-compact.js，继承宿主 BasicCompactionEngine，另加轮末小切）；
+# 探针与校验者仍用官方 compaction-basic。见 README「上下文压缩（喵切）」。
+#
 # 编码模式（PTC / 原生）由本地化插件按「设置 → 喵体中文」的开关决定，默认 PTC：
 # 模型写 run_code 程序来调工具。preset 不需要额外挂执行器行；管家例外，它在自己的
 # 本地化插件配置里写死 `ptc: native`（PTC 的 Node 程序会绕开它「不跑命令」的边界）。
@@ -118,8 +122,10 @@
               compaction: true
               toolResultPruner: true
             config:
-              - id: compaction-basic
-                name: '@deepseek-ai/dsh-compaction-basic'
+              # 喵切：继承宿主 BasicCompactionEngine，官方大压缩原样保留，
+              # 另加轮末小切（不调模型、不落盘备份）。见 plugin/live-compact.js。
+              - id: zh-meow-live-compact
+                name: '@local/dsh-zh-meow/live-compact'
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
               - id: tool-result-pruner
@@ -254,8 +260,10 @@
               compaction: true
               toolResultPruner: true
             config:
-              - id: compaction-basic
-                name: '@deepseek-ai/dsh-compaction-basic'
+              # 喵切：继承宿主 BasicCompactionEngine，官方大压缩原样保留，
+              # 另加轮末小切（不调模型、不落盘备份）。见 plugin/live-compact.js。
+              - id: zh-meow-live-compact
+                name: '@local/dsh-zh-meow/live-compact'
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
               - id: tool-result-pruner
@@ -345,8 +353,10 @@
               compaction: true
               toolResultPruner: true
             config:
-              - id: compaction-basic
-                name: '@deepseek-ai/dsh-compaction-basic'
+              # 喵切：继承宿主 BasicCompactionEngine，官方大压缩原样保留，
+              # 另加轮末小切（不调模型、不落盘备份）。见 plugin/live-compact.js。
+              - id: zh-meow-live-compact
+                name: '@local/dsh-zh-meow/live-compact'
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
               - id: tool-result-pruner

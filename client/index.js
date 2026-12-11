@@ -8,6 +8,7 @@
  *
  * 页面读写 profile 顶层条目 `meow-team-config` 的 volatile 字段：
  *   - `ptc`（编码模式：PTC / 原生）
+ *   - `liveCompact`（喵切：轮末小切的总开关与阈值）
  *   - `coder.model` / `coder.effort`
  *   - `verifiers[]`（id、enabled、model、effort、mode）
  *
@@ -31,6 +32,17 @@ window.__ModuleLoader__.load({
       userName: '${model}.${effort}',
       emailLocal: '${provider}',
       emailDomain: 'dsh.meow',
+    }
+    // 与 plugin/live-compact-core.js 的 DEFAULT_LIVE_COMPACT 保持一致。
+    // 四条线都是「比例 + 数量 + 上限/下限」；比例按当前模型上下文窗口折算。
+    // 存储层面 -1 是停用哨兵（设置页留空/填负数）；默认值全部处于启用状态。
+    const DEFAULT_LIVE_COMPACT = {
+      enabled: false,
+      keepRounds: 3,
+      min: { ratio: 0.15, limit: 20000, isCap: false },
+      chunkMax: { ratio: 0.25, limit: 32000, isCap: true },
+      pointer: { ratio: 0.3, limit: 32000, isCap: true },
+      stop: { ratio: 0.7, limit: 650000, isCap: true },
     }
 
     const DICTS = {
@@ -76,6 +88,27 @@ window.__ModuleLoader__.load({
         saveFailed: '保存失败，请重试。',
         modeTwoRound: '两轮（先任务后问答）',
         modeOneShot: '一次拿全',
+        liveCompact: '上下文压缩（喵切）',
+        liveCompactEnabled: '启用轮末小切（默认关闭）',
+        liveCompactHint: '开启后，每轮结束后在本机检查上下文：超过启动线时，把老区间里能安全收短的长工具输出换成一张摘录卡，不调模型、不改已缓存的前缀。最近几轮工具结果和真实用户消息永远不会被切；超过停切线时交给官方大压缩。原版、码农、管家三个 preset 生效；探针与校验者仍用官方压缩。',
+        liveCompactNoBackup: '注意：本实现不落盘备份被切掉的原文，省略的正文找不回来。',
+        liveCompactThresholds: '阈值参数',
+        liveColLine: '阈值',
+        liveColRatio: '比例（% 窗口）',
+        liveColLimit: '数量（token）',
+        liveColBound: '合成方式',
+        liveBoundCap: '上限（取小）',
+        liveBoundFloor: '下限（取大）',
+        liveBoundRatioOnly: '使用比例',
+        liveBoundLimitOnly: '使用数量',
+        liveBoundOff: '禁用',
+        liveCompactMin: '启动线',
+        liveCompactKeepRounds: '保留工具轮数',
+        liveCompactChunkMax: '单刀上限',
+        liveCompactPointer: '指针门槛',
+        liveCompactStop: '停切线',
+        liveCompactKeepRoundsHint: '最近 N 个已结束工具轮永远留在原处。',
+        liveCompactThresholdsHint: '每条线 = 比例 × 当前模型上下文窗口，再和数量合成有效阈值：比例与数量都启用时，勾选「上限」取较小值，不勾取较大值。留空或填负数（存为 -1）= 这一项停用：只剩比例就只用比例，只剩数量就只用数量；两项都停用则整行禁用、不参与计算（行置灰，勾选框显示「禁用」，但上限/下限的勾选值会保留，重新启用即恢复）。窗口不可知时退回纯数量。启动线：上下文达到它就开始检查。单刀上限：一刀最多包含的 token 数。指针门槛：单个成功工具结果超过它就只留一行指针。停切线：超过它就停止小切，交给官方大压缩。',
         gitIdentity: '提交身份（git）',
         gitUserName: 'user.name',
         gitEmail: 'user.email',
@@ -135,6 +168,27 @@ window.__ModuleLoader__.load({
         saveFailed: 'Save failed. Try again.',
         modeTwoRound: 'Two rounds (task first, answers later)',
         modeOneShot: 'One shot (everything at once)',
+        liveCompact: 'Context compaction (meow cut)',
+        liveCompactEnabled: 'Enable end-of-turn mini cuts (off by default)',
+        liveCompactHint: 'When enabled, after each turn the plugin checks the context locally: past the start line it swaps long tool outputs in older spans for an excerpt card — no model call, and the cached prefix is never rewritten. The newest tool rounds and genuine user messages are never cut; past the stop line the official big compaction takes over. Applies to the vanilla, coder, and steward presets; probe and verifier keep the stock compaction.',
+        liveCompactNoBackup: 'Note: this implementation keeps no backup of cut text; omitted content cannot be recovered.',
+        liveCompactThresholds: 'Thresholds',
+        liveColLine: 'Line',
+        liveColRatio: 'Ratio (% of window)',
+        liveColLimit: 'Limit (tokens)',
+        liveColBound: 'Combines as',
+        liveBoundCap: 'Cap (smaller wins)',
+        liveBoundFloor: 'Floor (larger wins)',
+        liveBoundRatioOnly: 'Uses ratio',
+        liveBoundLimitOnly: 'Uses limit',
+        liveBoundOff: 'Disabled',
+        liveCompactMin: 'Start line',
+        liveCompactKeepRounds: 'Kept tool rounds',
+        liveCompactChunkMax: 'Max cut size',
+        liveCompactPointer: 'Pointer threshold',
+        liveCompactStop: 'Stop line',
+        liveCompactKeepRoundsHint: 'The newest N finished tool rounds always stay in place.',
+        liveCompactThresholdsHint: 'Each line = ratio x the current model context window, combined with the limit: when both are active, "cap" checked takes the smaller value, unchecked the larger. Empty or negative (stored as -1) disables that side: ratio left = ratio only, limit left = limit only; both disabled = the whole line is out of the calculation (row dims, checkbox reads "Disabled", but the cap/floor value is kept and returns when re-enabled). Unknown window falls back to the plain limit. Start line: checking begins once the context reaches it. Max cut size: the most tokens one cut may cover. Pointer threshold: a single successful tool result above it is reduced to one pointer line. Stop line: above it mini cuts stop and the official big compaction takes over.',
         gitIdentity: 'Commit identity (git)',
         gitUserName: 'user.name',
         gitEmail: 'user.email',
@@ -245,6 +299,115 @@ window.__ModuleLoader__.load({
       const gitUserName = gitTemplate('gitUserName', 'userName')
       const gitEmailLocal = gitTemplate('gitEmailLocal', 'emailLocal')
       const gitEmailDomain = gitTemplate('gitEmailDomain', 'emailDomain')
+      // 喵切配置：老配置里没有字段时显示默认值，与宿主侧回落值一致。
+      // 总开关默认关闭：只有显式 true 才算开启。
+      // 停用哨兵：ratio / limit 为 -1 表示这一项不参与计算（设置页里留空
+      // 或填负数都存成 -1）；isCap 的值原样保留，停用期间只是不使用它。
+      const liveCompactRaw = snapshot.value.liveCompact && typeof snapshot.value.liveCompact === 'object'
+        ? snapshot.value.liveCompact
+        : {}
+      const normalizeLine = (key) => {
+        const raw = liveCompactRaw[key] && typeof liveCompactRaw[key] === 'object' ? liveCompactRaw[key] : {}
+        const fallback = DEFAULT_LIVE_COMPACT[key]
+        // null / 负数 → -1（停用）；缺失或其他非法值 → 默认。
+        const side = (value, fallbackValue, integer) => {
+          if (value === null) return -1
+          if (value === undefined) return fallbackValue
+          const legal = integer ? Number.isSafeInteger(value) : Number.isFinite(value)
+          if (!legal) return fallbackValue
+          return value < 0 ? -1 : value
+        }
+        const ratio = side(raw.ratio, fallback.ratio, false)
+        return {
+          ratio: ratio > 1 ? fallback.ratio : ratio,
+          limit: side(raw.limit, fallback.limit, true),
+          isCap: raw.isCap === true,
+        }
+      }
+      const liveCompact = {
+        enabled: liveCompactRaw.enabled === true,
+        keepRounds: Number.isSafeInteger(liveCompactRaw.keepRounds) && liveCompactRaw.keepRounds > 0
+          ? liveCompactRaw.keepRounds
+          : DEFAULT_LIVE_COMPACT.keepRounds,
+        min: normalizeLine('min'),
+        chunkMax: normalizeLine('chunkMax'),
+        pointer: normalizeLine('pointer'),
+        stop: normalizeLine('stop'),
+      }
+      const updateLiveCompact = (patch) => { save('liveCompact', { ...liveCompact, ...patch }) }
+      const updateLine = (key, patch) => { updateLiveCompact({ [key]: { ...liveCompact[key], ...patch } }) }
+      // 比例输入框：0～100 的百分数，失焦时解析；留空或负数 = 停用（存 -1），
+      // 其余非法输入丢弃这次编辑。
+      const onRatioBlur = (key) => (event) => {
+        const text = String(event.target.value ?? '').trim()
+        if (text.length === 0) { updateLine(key, { ratio: -1 }); return }
+        const parsed = Number.parseFloat(text)
+        if (!Number.isFinite(parsed)) return
+        if (parsed < 0) { updateLine(key, { ratio: -1 }); return }
+        if (parsed > 100) return
+        updateLine(key, { ratio: parsed / 100 })
+      }
+      // 数量输入框：非负整数；留空或负数 = 停用（存 -1）。其余非法输入丢弃。
+      const onLimitBlur = (key) => (event) => {
+        const text = String(event.target.value ?? '').trim()
+        if (text.length === 0) { updateLine(key, { limit: -1 }); return }
+        const parsed = Number.parseInt(text, 10)
+        if (!Number.isSafeInteger(parsed)) return
+        if (parsed < 0) { updateLine(key, { limit: -1 }); return }
+        updateLine(key, { limit: parsed })
+      }
+      // 阈值表布局：标签定宽 + 三列输入；关闭状态下行也置灰。
+      const liveGridStyle = {
+        display: 'grid',
+        gridTemplateColumns: '132px 108px 120px 148px',
+        gap: '8px',
+        alignItems: 'center',
+      }
+      const liveHeadStyle = { ...labelStyle, fontSize: '11px' }
+      const lineRow = (key, labelKey) => {
+        const line = liveCompact[key]
+        const ratioOff = line.ratio < 0
+        const limitOff = line.limit < 0
+        // 两项都停用 = 这一行禁用：整行置灰，提示这条线不参与计算。
+        // 输入框保持可编辑——否则没有任何途径把行恢复回来；重新填一个
+        // 有效值即解除置灰。
+        const rowOff = ratioOff && limitOff
+        const rowLocked = !writable || !liveCompact.enabled
+        // 勾选框文案随启用状态走：只剩一项就说用哪一项，都停用就说禁用。
+        // checked 值始终是 line.isCap——停用期间不用它，但值保留。
+        const boundLabel = ratioOff
+          ? (limitOff ? t('liveBoundOff') : t('liveBoundLimitOnly'))
+          : (limitOff ? t('liveBoundRatioOnly') : (line.isCap ? t('liveBoundCap') : t('liveBoundFloor')))
+        return h('div', {
+          key: `live-line-${key}`,
+          style: rowOff ? { ...liveGridStyle, opacity: 0.45 } : liveGridStyle,
+        },
+          h('span', { style: labelStyle }, t(labelKey)),
+          h('input', {
+            key: `live-ratio-${key}-${snapshot.revision}`,
+            defaultValue: ratioOff ? '' : Math.round(line.ratio * 100),
+            disabled: rowLocked,
+            style: inputStyle,
+            onBlur: onRatioBlur(key),
+          }),
+          h('input', {
+            key: `live-limit-${key}-${snapshot.revision}`,
+            defaultValue: limitOff ? '' : line.limit,
+            disabled: rowLocked,
+            style: inputStyle,
+            onBlur: onLimitBlur(key),
+          }),
+          h('div', { style: rowStyle },
+            h('input', {
+              type: 'checkbox',
+              checked: line.isCap,
+              disabled: rowLocked || ratioOff || limitOff,
+              onChange: (event) => { updateLine(key, { isCap: event.target.checked }) },
+            }),
+            h('span', { style: labelStyle }, boundLabel),
+          ),
+        )
+      }
       // 前缀规则是动态数组：老配置里没有字段时显示默认两条。
       const prefixEnabled = snapshot.value.deepseekPrefix === true
       const prefixRules = Array.isArray(snapshot.value.deepseekPrefixRules)
@@ -312,6 +475,50 @@ window.__ModuleLoader__.load({
           ),
           h('div', { style: hintStyle }, t('mergeReadWriteHint')),
         ),
+
+        h('section', { style: sectionStyle },
+          h('div', { style: titleStyle }, t('liveCompact')),
+          h('div', { style: rowStyle },
+            h('input', {
+              type: 'checkbox',
+              checked: liveCompact.enabled,
+              disabled: !writable,
+              onChange: (event) => { updateLiveCompact({ enabled: event.target.checked }) },
+            }),
+            h('span', { style: labelStyle }, t('liveCompactEnabled')),
+          ),
+          h('div', { style: hintStyle }, t('liveCompactHint')),
+          h('div', { style: { ...hintStyle, marginTop: '4px' } }, t('liveCompactNoBackup')),
+          h('div', { style: { ...titleStyle, fontSize: '12px', marginTop: '6px' } }, t('liveCompactThresholds')),
+          h('div', { style: liveGridStyle },
+            h('span', { style: liveHeadStyle }, t('liveColLine')),
+            h('span', { style: liveHeadStyle }, t('liveColRatio')),
+            h('span', { style: liveHeadStyle }, t('liveColLimit')),
+            h('span', { style: liveHeadStyle }, t('liveColBound')),
+          ),
+          h('div', { style: { display: 'grid', gap: '8px' } },
+            lineRow('min', 'liveCompactMin'),
+            lineRow('chunkMax', 'liveCompactChunkMax'),
+            lineRow('pointer', 'liveCompactPointer'),
+            lineRow('stop', 'liveCompactStop'),
+            h('div', { key: 'live-row-keepRounds', style: { ...rowStyle, marginTop: '2px' } },
+              h('span', { style: { ...labelStyle, minWidth: '132px', flexShrink: 0 } }, t('liveCompactKeepRounds')),
+              h('input', {
+                key: `live-keepRounds-${snapshot.revision}`,
+                defaultValue: liveCompact.keepRounds,
+                disabled: !writable || !liveCompact.enabled,
+                style: { ...inputStyle, minWidth: '70px', maxWidth: '110px' },
+                onBlur: (event) => {
+                  const parsed = Number.parseInt(event.target.value, 10)
+                  if (Number.isSafeInteger(parsed) && parsed > 0) updateLiveCompact({ keepRounds: parsed })
+                },
+              }),
+              h('span', { style: hintStyle }, t('liveCompactKeepRoundsHint')),
+            ),
+          ),
+          h('div', { style: hintStyle }, t('liveCompactThresholdsHint')),
+        ),
+
         h('section', { style: sectionStyle },
           h('div', { style: titleStyle }, t('gitIdentity')),
           h('div', { style: rowStyle },

@@ -9,6 +9,8 @@
 | `cordis.patch.yml` | 五个 preset 与两个顶层宿主行（`zh-meow-client`、`meow-team-config`） |
 | `plugin/index.js` | 段落与工具描述中文化；PTC / 原生双模式执行器；`tools:ptc-merge-rw` 合并读写指引；`meow:team` 团队协议段落；`meow:git-identity` 提交身份段落；漏翻报告 |
 | `plugin/team-config.js` | Host 配置服务 `meowTeam`（schemastery Config，volatile 字段，含 `ptc`、`mergeReadWrite`、`soundEnabled` 与 git 身份的 `gitUserName` / `gitEmailLocal` / `gitEmailDomain`） |
+| `plugin/live-compact.js` | 喵切压缩引擎 `MeowLiveCompact`：继承宿主 `BasicCompactionEngine`，轮末小切（不调模型、不落盘备份）；接管原版 / 码农 / 管家三个 preset 的 compaction 位 |
+| `plugin/live-compact-core.js` | 喵切的纯逻辑：阈值线归一化与合成、切片规划、摘录卡构建（可测，不 import DSH 包） |
 | `plugin/git-identity.js` | git 提交身份的纯逻辑：占位符渲染、`user.name` / email 前后半拼接、身份值清洗、`meow:git-identity` 段落正文（可测，不 import DSH 包） |
 | `plugin/delegate.js` | 委派工具 `subagent_coder` / `subagent_verifier` / `subagent_probe`，探针前言 |
 | `plugin/cleanup.js` | 收尾清理工具 `meow_cleanup`：取工作区根、注册工具、渲染结果 |
@@ -101,6 +103,9 @@
 - 段落 `meow:git-identity` 注册时 `text` 返回空串，正文由 `system-prompt/assemble` 瀑布在 `next()` 之后填入。后续如果有人把瀑布改成「在 `next()` 之前就地改装配对象」，要确认最终 presentation 仍取瀑布的返回值；否则段落会一直为空。
 - 三段模板里的占位符只认 `${提供商}` / `${模型名}` / `${思考强度}` 与 `${provider}` / `${model}` / `${effort}`，未知占位符原样保留。改名字要同步 `plugin/git-identity.js` 的映射表、README 的表格与 `tests/git-identity.test.mjs`。
 - email 由两半拼接，因此「任一半留空」等于不产出 email：段落会退化成只写 `user.name`。这是有意的窄化，避免模型拿到 `name@` 这种坏地址；若主人要求只配一半也能拼出合法 email（例如缺前半时取默认值），改 `renderGitIdentityParts` 并补测试。
+- **喵切卡片必须带消息 id**：宿主读取会话时用 `assertMessageEventShape`（`packages/core/session/src/validation.ts`）校验每条消息事件，`user/message` 的 `data.id` 必须是非空字符串。早期实现漏了 id，写出的卡片让整个会话校验失败（`session event at seq N lacks an identified message`），GUI 读不了那个会话——对话直接「死掉」。现在 `plugin/live-compact.js` 用 `node:crypto` 的 `randomUUID()` 补 id（官方 `createUserMessage` 同款做法）。**改这段代码时永远不要把 id 弄丢**；已经写坏的历史会话需要修复（给缺 id 的消息事件补 UUID）才能重新打开。
+- 喵切落地走宿主的 shadow-price 协议：先同步 append 一条 `compaction/prune`（`shadowedRange` / `shadowedSeqs` / `shadowedTokenCount` 三个字段，见 `packages/compaction/compaction/src/types.ts`），紧接着 append 带 `surfaceOp: { op: 'replace', … }` 的 `user/message`，两条之间不能有别的事件或 await。上游若改这个协议，`_runTurnMaintenance` 的落地段要对照着改。
+- 喵切的两条线语义：`ratio` / `limit` 的 -1（设置页留空或填负数）是停用哨兵，单项停用就用另一单项，两项都停用整行不参与计算（`resolveLineThreshold` 返回 null，引擎按各线自己的 null 语义兜底：启动线 null = 0、停切线 null = 不停、单刀上限 null = 无限、指针门槛 null = 不指针切）。schemastery 没有 `.nullable()`，所以用 -1 而不是 null 进 Config schema。
 
 ## 修改步骤
 
@@ -114,6 +119,7 @@
 8. 改 preset 可见性：官方 preset 可以在 `cordis.patch.yml` 末尾用 `- id: preset-standard` + `disabled: true` 禁用；恢复时删掉对应行。码农 / 探针 / 校验者是内部 preset，不能禁用。
 9. 改合并读写文案：只改 `data/ptc.json` 的 `mergeReadWrite`（段落正文）与 `mergeReadWriteHint`（工具描述追加句）；它们不是英文句子的译文，所以不需要跟上游措辞对齐。改完跑 `tests/plugin.ptc.test.mjs`：那里钉了「必须点出 stale read 原文」「不能出现『并行』『绕过』」两条底线——这个指引的前提是**照做检查**，不是绕开它。
 10. 改 git 身份：三段模板默认值、占位符与拼接规则在 `plugin/git-identity.js`，设置字段在 `plugin/team-config.js`，设置页三个输入框与文案在 `client/index.js`。改完跑 `tests/git-identity.test.mjs` 与 `tests/client-bundle.test.mjs`；占位符或默认值改名时同步 README 的表格。
+11. 改喵切：切法与阈值合成在 `plugin/live-compact-core.js`（纯逻辑，跑 `tests/live-compact.test.mjs`），落地与宿主交互在 `plugin/live-compact.js`，Config schema 在 `plugin/team-config.js`，设置页在 `client/index.js`。卡片消息的字段（id / role / source / content）少一个都可能导致会话校验失败，改完务必确认 `checkpointMessage` 仍带 `randomUUID()` 的 id。
 
 ## 回滚
 

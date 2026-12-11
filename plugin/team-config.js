@@ -18,6 +18,11 @@
  *     `max`（或模型自己声明的值）。
  *   - `mode` 决定管家如何给校验者发任务：`two-round` 先只给原版任务、第二轮
  *     再给问答；`one-shot` 一次给全。
+ *   - `liveCompact` 是喵切（轮末小切）的配置：`enabled` 总开关（默认关）、
+ *     `keepRounds` 保留轮数，以及 `min` / `chunkMax` / `pointer` / `stop`
+ *     四条阈值线；每条线都是「比例 + 数量 + 上限/下限勾选」，比例按当前
+ *     模型的上下文窗口折算。比例或数量的 -1 是停用哨兵（设置页留空/填负数）：
+ *     单项停用就只用另一项，两项都停用这条线整体不参与计算。见 `./live-compact.js`。
  *   - `gitUserName` / `gitEmailLocal` / `gitEmailDomain` 是 git 提交身份的三个模板：
  *     `user.name` 默认 `${model}.${effort}`，email 前半默认 `${provider}`、后半默认
  *     `dsh.meow`。组装提示词时用当前会话的 route 与思考强度填充，拼成
@@ -50,6 +55,7 @@ import {
   normalizePrefixRules,
 } from './deepseek-prefix-core.js'
 import { DEFAULT_GIT_IDENTITY } from './git-identity.js'
+import { DEFAULT_LIVE_COMPACT, normalizeLiveCompactConfig } from './live-compact-core.js'
 
 /** 默认校验者槽位：两个都继承模型，一个 high 两轮、一个 max 一次拿全。 */
 const DEFAULT_VERIFIERS = [
@@ -72,9 +78,34 @@ const PrefixRule = z.object({
   reasoning_content: z.string().default(''),
 })
 
+/**
+ * 一条阈值线：比例 + 数量 + 上限/下限。
+ *
+ * `ratio` 是当前模型上下文窗口的占比（0～1]；`limit` 是 token 数量。
+ * 两者的 -1 都是停用哨兵（设置页里留空或填负数），表示这一项不参与
+ * 计算；`isCap` 为 true 时数量当上限（有效值取较小），false 当下限
+ * （取较大），只在两项都启用时起作用。窗口不可知时退回纯数量。
+ */
+const LiveLine = z.object({
+  ratio: z.number().min(-1).max(1).default(0),
+  limit: z.number().step(1).min(-1).default(0),
+  isCap: z.boolean().default(true),
+})
+
+/** 单条喵切（轮末小切）的配置：总开关、保留轮数与四条阈值线。 */
+const LiveCompact = z.object({
+  enabled: z.boolean().default(false),
+  keepRounds: z.number().step(1).min(1).default(DEFAULT_LIVE_COMPACT.keepRounds),
+  min: LiveLine.default({ ...DEFAULT_LIVE_COMPACT.min }),
+  chunkMax: LiveLine.default({ ...DEFAULT_LIVE_COMPACT.chunkMax }),
+  pointer: LiveLine.default({ ...DEFAULT_LIVE_COMPACT.pointer }),
+  stop: LiveLine.default({ ...DEFAULT_LIVE_COMPACT.stop }),
+})
+
 /** 插件配置 schema：volatile 字段才能在设置页即时编辑并立即生效。 */
 export const Config = z.object({
   ptc: z.boolean().default(true).volatile(),
+  liveCompact: LiveCompact.default({ ...DEFAULT_LIVE_COMPACT }).volatile(),
   mergeReadWrite: z.boolean().default(true).volatile(),
   deepseekPrefix: z.boolean().default(false).volatile(),
   deepseekPrefixRules: z.array(PrefixRule).default(DEFAULT_PREFIX_RULES).volatile(),
@@ -159,6 +190,17 @@ export default class MeowTeamConfig extends Service {
       rules: normalizePrefixRules(this.config.deepseekPrefixRules.get()),
       baseURL,
     }
+  }
+
+  /**
+   * 喵切（轮末小切）的当前配置快照。
+   *
+   * 每次读取都取 volatile 引用并归一化，所以设置页保存后下一次轮末维护
+   * 就能看到新值。`./live-compact.js` 的引擎每次维护时调用这里。
+   * @returns normalizeLiveCompactConfig 的产物。
+   */
+  liveCompact() {
+    return normalizeLiveCompactConfig(this.config.liveCompact.get())
   }
 
   /**

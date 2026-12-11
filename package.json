@@ -11,6 +11,7 @@
     "./plugin": "./plugin/index.js",
     "./plugin/index.js": "./plugin/index.js",
     "./deepseek-prefix": "./plugin/deepseek-prefix.js",
+    "./live-compact": "./plugin/live-compact.js",
     "./plugin/locale/*": "./plugin/locale/*",
     "./team-config": "./plugin/team-config.js",
     "./delegate": "./plugin/delegate.js",
