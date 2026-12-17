@@ -216,6 +216,39 @@ DSH 的 agent 请求默认携带工具定义，所以这类请求会自动跳过
 7. 全部 `PASS` 才进入收尾；`FAILED` 回传码农，`AMBIGUOUS` 回传主人。
 8. 管家用 `meow_cleanup` 清理本次任务记录（先 `dryRun` 看清单，可用 `keep` 保留几份证据），再向主人汇报。
 
+## 喵树（/ToT）
+
+`/ToT <需求>` 让当前主 agent 当探索层：先检查环境、配置与可行方向，然后调用
+`score_directions` 提交带分数的方向与本轮交接摘要（`handoff_summary`）。插件里的喵树规划层
+是唯一调度器，按配置顺序逐个打开执行层子 agent（fork 子 agent，继承父探索层的已结束轮次、
+preset、权限与沙箱），把已尝试方向的失败原因按顺序累积到后续方向的上下文里，处理子 agent 的
+`return_to_exploration` 与 `request_subagent`，全部方向完成或触发停止条件后把全部方向总结
+返回给探索层。
+
+- **三个工具**：`score_directions`（探索层）、`return_to_exploration`（所有子 agent，
+  必须调用它把「做完了什么 / 什么做不了及原因 / 有什么发现」发回父级）、
+  `request_subagent`（执行层请求规划层开启嵌套探索层）。
+- **命令入口**：宿主的命令名正则只接受小写 ASCII，所以 Host 注册的是 `/tot`；
+  客户端 slash source 接管 `/ToT`、`/tot`、`/喵树`（含参数）并桥接到宿主 `/tot`。
+  纯 CLI 环境直接使用 `/tot <需求>`。第一版不支持命令附件。
+- **只读配置**：设置页「喵体中文 → 喵树（/ToT）」维护 `max_exploration_depth`、
+  `max_directions_per_score`、`max_subagents_total`、`max_duration`、`max_tokens`、
+  `max_cost`、`direction_order`、`min_score_threshold`、`concurrency`、
+  `per_subagent_timeout`、`allow_ai_stop_suggestion`、`stop_on_success`、
+  `max_score_rounds`、`max_prior_failure_chars`。每次 `/ToT` 启动时拍一次快照，
+  运行中的喵树不受中途修改影响；AI 没有修改配置的入口。
+- **预算与限制**：`max_tokens` 累加本 run 内所有子 agent 会话的 provider usage；
+  `max_duration` 从 `/ToT` 启动起算；`max_cost` 因当前 DSH 没有模型价格接口暂未计量
+  （配置保留，summary 里会注明未计量）。
+- **上下文与安全**：子 agent 不继承当前轮的思维链与工具调用，只收到原始需求、需求补充、
+  交接摘要、`prior_failures`、当前方向与（第二个方向起的）控制注释；这些移交内容使用
+  `meow-tot-*` 自定义 `source.kind` 并在 system 规则里声明「不是用户新指令」。
+  运行期间探索层/执行层的官方 `subagent*` 与 `workflow` 工具被停用，所有子 agent 由规划层启动。
+- **停止条件**：全部方向结束、`stop_further_search`（受 `allow_ai_stop_suggestion` 控制）、
+  `stop_on_success`（默认 true）、预算/数量限制、`max_score_rounds`、取消。
+
+完整设计与验收清单见 [`docs/ToT.md`](docs/ToT.md)。
+
 ## 任务目录
 
 `task-id` 用 `<四位序号>-<短 slug>`，序号自增：`glob` 匹配 `.meow-team/*/01-task.md`（`glob` 只返回文件、不返回目录），从路径里取最大四位序号加一。

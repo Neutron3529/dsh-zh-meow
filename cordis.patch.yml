@@ -7,11 +7,14 @@
 #   - zh-meow-probe       可行性探针：只验证某条路行不行，不实现、不改任务相关文件
 #   - zh-meow-verifier    独立校验者：只读复核，输出 PASS / FAILED / AMBIGUOUS
 #
-# 两个顶层宿主行：
+# 三个顶层宿主行：
 #   - zh-meow-client      `@local/dsh-zh-meow` 裸包名行。客户端模块系统只把
 #                         浏览器半侧（client/index.js）挂在裸包名行上，所以
 #                         设置页需要这一行；它的 Host 入口 index.js 是空插件。
 #   - meow-team-config    设置页读写的配置命名空间（plugin/team-config.js）。
+#   - zh-meow-tot         喵树（/ToT）的 Host 插件：注册 `/tot` 命令与三个喵树工具、
+#                         按需派发 fork 子 agent；客户端半侧在 client/index.js 里
+#                         把 `/ToT`（与 `/tot`、`/喵树`）桥接到宿主命令。
 #
 # 工具组合与官方标准预设一致，只按角色调整工具开关与提示词。
 #
@@ -33,6 +36,11 @@
 
     - id: meow-team-config
       name: '@local/dsh-zh-meow/team-config'
+
+    # 喵树（/ToT）：三层调度器的宿主机行。挂顶层而不是单个 preset 里，
+    # 这样任意 preset 的会话都能使用 /ToT；工具可见性按 agent 作用域控制。
+    - id: zh-meow-tot
+      name: '@local/dsh-zh-meow/tot'
 
     # DeepSeek 前缀续写（Beta）：总开关在「设置 → 喵体中文」里。开启后注册
     # 一个走 OpenAI 兼容 /beta 端点的新供应商；关闭时注销，不影响原版 deepseek。

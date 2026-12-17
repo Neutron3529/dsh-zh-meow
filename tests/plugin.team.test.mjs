@@ -152,8 +152,8 @@ test('客户端声明交互声音监听器：三个交互事件 + 合成音 + �
   assert.match(source, /playAlertMelody\(volume, type\)/)
   // 音量通过 masterGain 节点放大。
   assert.match(source, /master\.gain\.value = volume/)
-  // remote 在 inject 里声明。
-  assert.match(source, /inject: \['slots', 'locale', 'configForms', 'remote'\]/)
+  // remote 与 remote.commands 在 inject 里声明（/ToT 桥接要调 commands.execute）。
+  assert.match(source, /inject: \['slots', 'locale', 'configForms', 'remote', 'remote\.commands'\]/)
 })
 
 test('renderVerifierList 描述槽位、继承与空清单', () => {

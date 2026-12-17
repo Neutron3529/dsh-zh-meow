@@ -38,6 +38,9 @@
  *     文件返回音频，文件不存在或解码失败时浏览器侧回落合成音。
  *   - `blockingVolume` / `completionVolume` 是各自提醒音的音量倍数（0.1～4，默认 2）：
  *     播放时峰值音量乘上它，设置页保存后即时生效。
+ *   - `tot` 是喵树（/ToT）状态机配置：所有字段由用户在设置页维护，AI 只读执行。
+ *     字段名与默认值见 `tot-core.js` 的 `DEFAULT_TOT_CONFIG` 与 `docs/ToT.md`；
+ *     每次 `/ToT` 启动时拍一次只读快照，运行中的 run 不再读取新值。
  *
  * 管家自己没有可写字段：它的模型与思考强度由 DSH 的会话模型选择器决定，
  * 子 agent 的「继承」就是继承管家当前的 route 与 effort。
@@ -56,6 +59,7 @@ import {
 } from './deepseek-prefix-core.js'
 import { DEFAULT_GIT_IDENTITY } from './git-identity.js'
 import { DEFAULT_LIVE_COMPACT, normalizeLiveCompactConfig } from './live-compact-core.js'
+import { DEFAULT_TOT_CONFIG, normalizeTotConfig } from './tot-core.js'
 
 /** 默认校验者槽位：两个都继承模型，一个 high 两轮、一个 max 一次拿全。 */
 const DEFAULT_VERIFIERS = [
@@ -104,6 +108,24 @@ const LiveCompact = z.object({
   stop: LiveLine.default({ ...DEFAULT_LIVE_COMPACT.stop }),
 })
 
+/** 喵树状态机配置：字段名与 docs/ToT.md 一致，全部只读执行（由用户维护）。 */
+const TotConfig = z.object({
+  max_exploration_depth: z.number().step(1).min(1).default(DEFAULT_TOT_CONFIG.max_exploration_depth),
+  max_directions_per_score: z.number().step(1).min(1).default(DEFAULT_TOT_CONFIG.max_directions_per_score),
+  max_subagents_total: z.number().step(1).min(1).default(DEFAULT_TOT_CONFIG.max_subagents_total),
+  max_duration: z.number().step(1).min(0).default(DEFAULT_TOT_CONFIG.max_duration),
+  max_tokens: z.number().step(1).min(0).default(DEFAULT_TOT_CONFIG.max_tokens),
+  max_cost: z.number().step(1).min(0).default(DEFAULT_TOT_CONFIG.max_cost),
+  direction_order: z.union(['score_desc', 'score_asc']).default(DEFAULT_TOT_CONFIG.direction_order),
+  min_score_threshold: z.number().min(0).max(100).default(DEFAULT_TOT_CONFIG.min_score_threshold),
+  concurrency: z.number().step(1).min(1).default(DEFAULT_TOT_CONFIG.concurrency),
+  per_subagent_timeout: z.number().step(1).min(0).default(DEFAULT_TOT_CONFIG.per_subagent_timeout),
+  allow_ai_stop_suggestion: z.boolean().default(DEFAULT_TOT_CONFIG.allow_ai_stop_suggestion),
+  stop_on_success: z.boolean().default(DEFAULT_TOT_CONFIG.stop_on_success),
+  max_score_rounds: z.number().step(1).min(1).default(DEFAULT_TOT_CONFIG.max_score_rounds),
+  max_prior_failure_chars: z.number().step(1).min(0).default(DEFAULT_TOT_CONFIG.max_prior_failure_chars),
+})
+
 /** 插件配置 schema：volatile 字段才能在设置页即时编辑并立即生效。 */
 export const Config = z.object({
   ptc: z.boolean().default(true).volatile(),
@@ -126,6 +148,7 @@ export const Config = z.object({
   completionEnabled: z.boolean().default(false).volatile(),
   completionFile: z.string().default('').volatile(),
   completionVolume: z.number().min(0.1).max(4).default(2).volatile(),
+  tot: TotConfig.default({ ...DEFAULT_TOT_CONFIG }).volatile(),
 })
 
 /**
@@ -268,5 +291,16 @@ export default class MeowTeamConfig extends Service {
       file: typeof file === 'string' ? file.trim() : '',
       volume: this.clampVolume(this.config.completionVolume.get()),
     }
+  }
+
+  /**
+   * 喵树（/ToT）的当前配置快照。
+   *
+   * 每次 `/ToT` 启动时读取一次并归一化；运行中的 run 使用同一份快照，
+   * 设置页修改后从下一次 `/ToT` 生效。AI 侧没有任何修改入口。
+   * @returns normalizeTotConfig 的产物。
+   */
+  tot() {
+    return normalizeTotConfig(this.config.tot.get())
   }
 }

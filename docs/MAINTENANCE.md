@@ -6,9 +6,11 @@
 
 | 路径 | 职责 |
 |---|---|
-| `cordis.patch.yml` | 五个 preset 与两个顶层宿主行（`zh-meow-client`、`meow-team-config`） |
+| `cordis.patch.yml` | 五个 preset 与三个顶层宿主行（`zh-meow-client`、`meow-team-config`、`zh-meow-tot`） |
 | `plugin/index.js` | 段落与工具描述中文化；PTC / 原生双模式执行器；`tools:ptc-merge-rw` 合并读写指引；`meow:team` 团队协议段落；`meow:git-identity` 提交身份段落；漏翻报告 |
-| `plugin/team-config.js` | Host 配置服务 `meowTeam`（schemastery Config，volatile 字段，含 `ptc`、`mergeReadWrite`、`soundEnabled` 与 git 身份的 `gitUserName` / `gitEmailLocal` / `gitEmailDomain`） |
+| `plugin/team-config.js` | Host 配置服务 `meowTeam`（schemastery Config，volatile 字段，含 `ptc`、`mergeReadWrite`、`soundEnabled`、git 身份三段模板与喵树 `tot` 配置） |
+| `plugin/tot-core.js` | 喵树（/ToT）纯逻辑：配置默认值与归一化、方向校验/稳定排序/截断、`prior_failures` 累积上限、停止与预算判定、上下文消息模板、固定摘要与总结渲染（可测，不 import DSH 包） |
+| `plugin/tot.js` | 喵树 Host 插件 `zh-meow-tot`：`/tot` 命令、`score_directions` / `return_to_exploration` / `request_subagent` 工具、fork 子 agent 调度、`agent/created` 上下文注入与 pre-step 控制注释、预算统计 |
 | `plugin/live-compact.js` | 喵切压缩引擎 `MeowLiveCompact`：继承宿主 `BasicCompactionEngine`，轮末小切（不调模型、不落盘备份）；接管原版 / 码农 / 管家三个 preset 的 compaction 位 |
 | `plugin/live-compact-core.js` | 喵切的纯逻辑：阈值线归一化与合成、切片规划、摘录卡构建（可测，不 import DSH 包） |
 | `plugin/git-identity.js` | git 提交身份的纯逻辑：占位符渲染、`user.name` / email 前后半拼接、身份值清洗、`meow:git-identity` 段落正文（可测，不 import DSH 包） |
@@ -16,13 +18,13 @@
 | `plugin/cleanup.js` | 收尾清理工具 `meow_cleanup`：取工作区根、注册工具、渲染结果 |
 | `plugin/cleanup-core.js` | 清理的纯逻辑：路径校验、清单收集、keep、真删（可测，不 import DSH 包） |
 | `plugin/route.js` | 纯函数：设置里的 `model` / `effort` → `agentOptions` |
-| `client/index.js` | 手写 lazy-CJS 浏览器 bundle：设置页；交互声音提醒监听器（问答 / 审批 / 主会话结束，Web Audio 合成音） |
+| `client/index.js` | 手写 lazy-CJS 浏览器 bundle：设置页（含喵树配置分区）；`/ToT`、`/tot`、`/喵树` slash source 桥接到宿主 `/tot`；交互声音提醒监听器（问答 / 审批 / 主会话结束，Web Audio 合成音） |
 | `index.js` | Host 空入口，占裸包名 Loader 行 |
 | `plugin/locale/*.json` | 插件显示文案（设置 → 内置插件 的标题与描述，`meta.title` / `meta.description`）；`en.json` 是必需入口，其它语言按文件名识别 |
 | `data/*.json` | 中文译文数据（段落、工具描述、参数）；`frames.json` 是框架句替换表，含运行时上下文、通知与会话引用（`## Referenced sessions` 系列）的包装句 |
 | `data/ptc.json` | PTC 模式替换表：`run_code` 文案、SDK 固定说明、提权指引（英文整句 → 中文）；外加插件自己产出的 `ptcOnly` / `mergeReadWrite` / `mergeReadWriteHint` 三段中文 |
 | `data/team/*.md` | 四个角色的协议正文（管家 / 码农 / 探针 / 校验者） |
-| `tests/` | 协议、路由、preset 结构、客户端 bundle、清理逻辑的静态测试 |
+| `tests/` | 协议、路由、preset 结构、客户端 bundle、清理逻辑、喵树纯逻辑与插件契约的静态测试 |
 
 ## 角色与工具矩阵
 
@@ -47,7 +49,11 @@
 - 合并读写开关：同一个服务的 `mergeReadWrite`（volatile，默认 `true`），`prefersMergeReadWrite` / `resolveMergeReadWrite` 每次组装重新解析。它只控制 `tools:ptc-merge-rw` 段落的文本与 `write` / `edit` SDK 描述末尾那句提醒，**不动执行器、不动 SDK 结构**；原生模式下该段落恒为空。
 - `ctx.systemPrompt.section({ name, order, text })` 在预设作用域注册段落；`getSectionOrder('TEAM_POLICY')` 返回 600。`section()` 自带 effect 清理。
 - `tool-subagent` 的配置字段：`provider`、`toolName`、`agentPreset`、`allowedAgentPresets`、`agentOptions`、`maxDepth`。
-- 子 agent 启动：`ctx.subagents.startActivation({ provider, label, request: { parent, prompt, agentPreset, agentOptions, maxDepth }, signal, delivery: 'parent' })`。request 里**没有** permission / sandbox 字段：子 agent 的工具与权限完全由它的 preset 决定，所以「探针不得改任务文件」只能靠 preset 工具集加协议约束。
+- 子 agent 启动：当前检出的 0.3.0-rc.2 是扁平 spec：`ctx.subagents.startActivation({ provider, childId, label, prompt: [{ type: 'text', text }], parent, maxDepth, agentOptions, agentPreset, signal, delivery })`（旧 0.2.1-rc.3 文档里的 `request: { ... }` 包装已不存在；喵树 `plugin/tot.js` 按扁平 spec 调用；升级后对照 `packages/subagent/subagent/src/index.ts` 与 `types.ts`）。spec 里**没有** permission / sandbox 字段：子 agent 的权限与沙箱由 `captureDelegatedPolicyOverrides(parent)` 在启动时从父 agent 继承，工具与 preset 由父 preset 组合或显式 `agentPreset` 决定。子 agent 结束时 `activation.result` 结算；`activation.dispose()` 幂等。
+- 喵树子 agent 上下文注入：`ctx.on('agent/created', ({ agent }) => ...)` 在 `startActivation` 的初始 prompt 投递之前触发（`agents.create` 发布会等待这个串行事件）；这里可以 `agent.inject(createUserMessage({ content, source }))` 把消息放进 next-step 队列（顺序早于 `startActivation.prompt`），并注册 `agent.ctx.systemPrompt.section(...)`、`agent.ctx.tools.restrict({ deny })` 与 scoped `agent/pre-step` 一次性 hook（把控制注释追加在初始方向之后）。子 agent 用 `delivery: 'caller'`，避免结束通知以普通 user 消息进入父上下文。
+- 工具按 agent 可见：`new AgentToolRegistry()` + `ctx.tools.include(registry)` + `registry.set(agent, names)`（与 plan-mode 的 `exit_plan_mode` 同款）。`agent.ctx.tools.restrict({ deny })` 只接受 scoped 上下文，`deny` 可写任意工具名，`allow` 必须写继承里存在的工具名，且不能写 `run_code`。
+- 喵树终止子 agent：`return_to_exploration` 工具里调用 `exec.concludeTurn()`，本轮工具结果是该子 agent 的终局；规划层等待返回 Promise / `activation.result` / 超时 / 取消，随后 `activation.dispose()`。`activation.result` 对 continuable 子 agent 在其 idle 且 inbox 为空时由 manager 自然结算。
+- 喵树消息 source：`createUserMessage` 只要求 `source.kind` 是非空字符串；插件用 `meow-tot-handoff` / `meow-tot-prior-failure` / `meow-tot-task-dispatch` / `meow-tot-control-note` 声明移交数据，`meow-tot-request-supplement` 用 `user` + `metadata.kind`。不要把普通 `assistant/message` 当注入通道：它的校验要求 `source.kind='model'` + provider/model + stream；`developer/message` 用于工具增减，部分 route 会丢弃。
 - continuable 子 agent 的初始 prompt 会由 `withContinuableReturnGuidance` 追加父 agent id 与 `send_message` 指引。
 - 设置表单：`settings.section` slot（`ui-settings-general` 渲染）+ `ctx.configForms.get(entryId)`；写操作是 `{ op: 'set', path: string[], value: JsonValue }`。Host 端 Config 必须是 schemastery，字段加 `.volatile()` 才能即时编辑。
 - 客户端 bundle：`window.__ModuleLoader__.load({ id, factory })` 的 lazy-CJS factory，`require('react')` 来自基座模块表。
@@ -72,6 +78,7 @@
 12. git 身份 smoke：新会话里模型应读到 `## 提交时的 git 身份`，两行身份按当前模型与强度渲染（例如 `user.name` = `deepseek-v4-pro.high`、`user.email` = `deepseek-official@dsh.meow`）。把设置页三段模板都清空后，下一轮这段应消失；再填回默认值应恢复。管家 prompt 里始终没有这段。
 13. 对照 `packages/core/tool-executor-ptc/src/ptc.ts`、`ts-types.ts`、`py-types.ts` 与 `packages/ptc-runtime/ptc-runtime-node/src/execution.ts`：若上游改了 PTC 文案措辞，`data/ptc.json` 的 `en` 句子会失配，模型重新读到英文。
 14. 引用另一个会话（消息里带 session 引用），确认模型读到的 `## Referenced sessions` 段是中文，`<referenced-sessions>` 里的 JSON 一字未改。GUI「上下文注入 → skill-catalog」面板仍显示英文描述是预期行为（面板读 `source.entries`，见「已知脆弱点」最后几条）。
+15. 喵树 smoke：新会话输入 `/ToT <小任务>`，确认主 agent 工具列表出现 `score_directions`、调用后挂起、执行层子 agent 的第一个请求含 `return_to_exploration` / `request_subagent`、第一方向无 `prior_failures` 与控制注释、第二方向包含第一方向失败原因与控制注释；查看设置页「喵树（/ToT）」能保存并在下一次 `/ToT` 生效；`.untranslated-report*.json` 不含三个喵树工具。
 
 ## 已知脆弱点
 
@@ -106,6 +113,10 @@
 - **喵切卡片必须带消息 id**：宿主读取会话时用 `assertMessageEventShape`（`packages/core/session/src/validation.ts`）校验每条消息事件，`user/message` 的 `data.id` 必须是非空字符串。早期实现漏了 id，写出的卡片让整个会话校验失败（`session event at seq N lacks an identified message`），GUI 读不了那个会话——对话直接「死掉」。现在 `plugin/live-compact.js` 用 `node:crypto` 的 `randomUUID()` 补 id（官方 `createUserMessage` 同款做法）。**改这段代码时永远不要把 id 弄丢**；已经写坏的历史会话需要修复（给缺 id 的消息事件补 UUID）才能重新打开。
 - 喵切落地走宿主的 shadow-price 协议：先同步 append 一条 `compaction/prune`（`shadowedRange` / `shadowedSeqs` / `shadowedTokenCount` 三个字段，见 `packages/compaction/compaction/src/types.ts`），紧接着 append 带 `surfaceOp: { op: 'replace', … }` 的 `user/message`，两条之间不能有别的事件或 await。上游若改这个协议，`_runTurnMaintenance` 的落地段要对照着改。
 - 喵切的两条线语义：`ratio` / `limit` 的 -1（设置页留空或填负数）是停用哨兵，单项停用就用另一单项，两项都停用整行不参与计算（`resolveLineThreshold` 返回 null，引擎按各线自己的 null 语义兜底：启动线 null = 0、停切线 null = 不停、单刀上限 null = 无限、指针门槛 null = 不指针切）。schemastery 没有 `.nullable()`，所以用 -1 而不是 null 进 Config schema。
+- 喵树 `/ToT` 不是宿主命令名：`ctx.commands.register` 的正则只接受 `^[a-z][a-z0-9_-]*$`，中文别名表只覆盖 6 个内置命令。宿主注册 `tot`，`client/index.js` 用 `ctx.inject(['inputTriggers'], ...)` 注册 slash source 接管 `/ToT`、`/tot`、`/喵树` 并通过 `ctx.remote.commands.execute` 提交 `/tot ...`；客户端插件 inject 必须保留 `remote.commands`，`package.json` 的 `dsh.client.inject` 必须保留 `@deepseek-ai/dsh-api-remotes` 与 `@deepseek-ai/dsh-client-ui-input-trigger`。CLI 环境只有 `/tot`。
+- 喵树依赖的时序假设：`agent/created` 早于 `startActivation.prompt` 投递；`agent.inject` 进入 next-step 队列并排在初始 prompt 之前；fork provider 的 seed 截到父 session 最后一个 `turn/end`。DSH 升级若改这些时序，第一方向上下文顺序会变，先跑 `tests/tot-core.test.mjs` 与手工 smoke，再检查 `plugin/tot.js` 的 `configureChild` / `runChild`。
+- 喵树子 agent 默认用 `fork` provider（保留父上下文与 preset）；provider 未注册时回退 `spawn`（新上下文，但仍继承父 preset/权限）。两个 provider 都必须声明 continuable，因为规划层用保留 `childId` 的本地子 agent 与 `delivery: 'caller'`；`maxDepth` 按 `2 * max_exploration_depth + 1` 余量传绝对深度，防止 DSH 默认 `maxDepth: 1` 拦住嵌套层。
+- 喵树 `max_cost` 当前未计量：DSH 的 `LlmModelInfo` / `tokenMeter` 没有模型价格或费用接口；`max_cost` 字段保留并在设置页与总结里说明。上游将来提供价格接口时，在 `plugin/tot-core.js` 的 `checkRunLimits` 与 `plugin/tot.js` 的 usage 统计处接入，并同步 `docs/ToT.md`。
 
 ## 修改步骤
 
@@ -120,6 +131,7 @@
 9. 改合并读写文案：只改 `data/ptc.json` 的 `mergeReadWrite`（段落正文）与 `mergeReadWriteHint`（工具描述追加句）；它们不是英文句子的译文，所以不需要跟上游措辞对齐。改完跑 `tests/plugin.ptc.test.mjs`：那里钉了「必须点出 stale read 原文」「不能出现『并行』『绕过』」两条底线——这个指引的前提是**照做检查**，不是绕开它。
 10. 改 git 身份：三段模板默认值、占位符与拼接规则在 `plugin/git-identity.js`，设置字段在 `plugin/team-config.js`，设置页三个输入框与文案在 `client/index.js`。改完跑 `tests/git-identity.test.mjs` 与 `tests/client-bundle.test.mjs`；占位符或默认值改名时同步 README 的表格。
 11. 改喵切：切法与阈值合成在 `plugin/live-compact-core.js`（纯逻辑，跑 `tests/live-compact.test.mjs`），落地与宿主交互在 `plugin/live-compact.js`，Config schema 在 `plugin/team-config.js`，设置页在 `client/index.js`。卡片消息的字段（id / role / source / content）少一个都可能导致会话校验失败，改完务必确认 `checkpointMessage` 仍带 `randomUUID()` 的 id。
+12. 改喵树：纯逻辑（配置默认值、排序/截断、`prior_failures` 上限、上下文模板、总结渲染）在 `plugin/tot-core.js`，跑 `tests/tot-core.test.mjs`；调度与 DSH 交互在 `plugin/tot.js`；配置 schema/getter 在 `plugin/team-config.js`；设置页与 `/ToT` 桥接在 `client/index.js`；同步更新 `tests/tot-plugin.test.mjs`、`docs/ToT.md` 与 README 的默认值表。改 `max_exploration_depth` / `max_score_rounds` 等默认值时，`tot-core.js`、`team-config.js`、`client/index.js` 三处与文档必须一致。
 
 ## 回滚
 

@@ -199,9 +199,18 @@ const CJK = /[\u4e00-\u9fff]/
  * 本插件自己注册、描述本来就是中文的模型面名称，不进漏翻报告。
  *
  * `meow:` 是协议段落，`subagent_coder` / `subagent_verifier` / `subagent_probe`
- * 是委派工具，`meow_cleanup` 是收尾清理工具。
+ * 是委派工具，`meow_cleanup` 是收尾清理工具，`score_directions` /
+ * `return_to_exploration` / `request_subagent` 是喵树（/ToT）工具。
  */
-const SELF_OWNED_NAMES = new Set(['subagent_coder', 'subagent_verifier', 'subagent_probe', 'meow_cleanup'])
+const SELF_OWNED_NAMES = new Set([
+  'subagent_coder',
+  'subagent_verifier',
+  'subagent_probe',
+  'meow_cleanup',
+  'score_directions',
+  'return_to_exploration',
+  'request_subagent',
+])
 
 /**
  * 写出漏翻自查报告。

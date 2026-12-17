@@ -3,7 +3,7 @@
   "version": "1.1.0",
   "private": true,
   "type": "module",
-  "description": "喵体中文 agent preset 系列：原版单体、管家、码农、独立校验者、可行性探针，以及可配置的团队设置页。",
+  "description": "喵体中文 agent preset 系列：原版单体、管家、码农、独立校验者、可行性探针，以及可配置的团队设置页与喵树（/ToT）命令。",
   "main": "./index.js",
   "exports": {
     ".": "./index.js",
@@ -16,6 +16,7 @@
     "./team-config": "./plugin/team-config.js",
     "./delegate": "./plugin/delegate.js",
     "./cleanup": "./plugin/cleanup.js",
+    "./tot": "./plugin/tot.js",
     "./package.json": "./package.json"
   },
   "dsh": {
@@ -26,7 +27,9 @@
       "platform": "web",
       "inject": [
         "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-ui-settings-general"
+        "@deepseek-ai/dsh-client-ui-settings-general",
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-ui-input-trigger"
       ]
     }
   },

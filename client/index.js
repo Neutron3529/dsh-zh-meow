@@ -45,6 +45,23 @@ window.__ModuleLoader__.load({
       pointer: { ratio: 0.3, limit: 32000, isCap: true },
       stop: { ratio: 0.7, limit: 650000, isCap: true },
     }
+    // 与 plugin/tot-core.js 的 DEFAULT_TOT_CONFIG 保持一致。
+    const DEFAULT_TOT_CONFIG = {
+      max_exploration_depth: 3,
+      max_directions_per_score: 10,
+      max_subagents_total: 32,
+      max_duration: 0,
+      max_tokens: 0,
+      max_cost: 0,
+      direction_order: 'score_desc',
+      min_score_threshold: 0,
+      concurrency: 1,
+      per_subagent_timeout: 0,
+      allow_ai_stop_suggestion: true,
+      stop_on_success: true,
+      max_score_rounds: 1,
+      max_prior_failure_chars: 4000,
+    }
 
     // 喵切设置入口暂时隐藏：压缩力度仍在打磨（当前实现每轮只切一刀、
     // 单刀上限偏小，压制不住上下文增长）。先把设置页的「上下文压缩」分区
@@ -136,6 +153,25 @@ window.__ModuleLoader__.load({
         soundVolumeHint: '提醒音的音量倍数（0.1～4），默认 2。1.0 恰好是浏览器满幅度（不裁剪）；嫌小时可超过 1.0 触发裁剪增益加音量，小于 1.0 降低。',
         soundHint: '阻塞音在 AI 调用需要主人交互的工具（ask_user_question、exit_plan_mode、权限审批）时播放；完成音在主会话结束时播放。子代理结束不提示，只有主会话（lead）结束才提示。对模型完全透明：工具的流程、参数与结果都不变。',
         soundReloadHint: '开关即时生效，不需要刷新或重启宿主；插件代码改动后刷新页面即可生效。',
+        tot: '喵树（/ToT）',
+        totHint: '喵树状态机参数由主人维护，AI 只读执行；每次 /ToT 启动时拍一次快照，运行中的喵树不受中途修改影响。时长单位为毫秒，0 = 不限制；max_tokens / max_cost / min_score_threshold 为 0 时按不启用处理（score 范围 0..100）。',
+        totMaxCostHint: '当前 DSH 未提供模型价格接口，max_cost 暂不生效，只在总结里注明未计量。',
+        totMaxExplorationDepth: '探索层层数上限（root 为第 1 层）',
+        totMaxDirectionsPerScore: '每轮最多方向数',
+        totMaxSubagentsTotal: '子 agent 总数上限',
+        totMaxDuration: '总时长预算（毫秒，0=不限）',
+        totMaxTokens: 'token 预算（0=不限）',
+        totMaxCost: '费用预算（0=不限，当前未计量）',
+        totDirectionOrder: '方向排序',
+        totOrderDesc: '分数从高到低（同分稳定）',
+        totOrderAsc: '分数从低到高（同分稳定）',
+        totMinScoreThreshold: '最低派发分数（0=不过滤）',
+        totConcurrency: '并发数（1=串行）',
+        totPerSubagentTimeout: '单个子 agent 超时（毫秒，0=不限）',
+        totAllowAiStopSuggestion: '采纳 stop_further_search 建议',
+        totStopOnSuccess: '某方向成功后停止后续方向',
+        totMaxScoreRounds: '探索层最多轮数',
+        totMaxPriorFailureChars: 'prior_failures 字符上限',
       },
       en: {
         title: 'Meow Chinese',
@@ -220,6 +256,25 @@ window.__ModuleLoader__.load({
         soundVolumeHint: 'Alert volume multiplier (0.1–4), default 2. 1.0 is exactly browser full-scale (no clipping); go above 1.0 to clip for extra loudness, below 1.0 to lower.',
         soundHint: 'The blocking alert plays when the AI calls a tool that needs the user (ask_user_question, exit_plan_mode, permission approvals); the completion alert plays when the main session ends. Subagent completion never alerts; only the main (lead) session ending does. Fully transparent to the model: tool flow, parameters and results are unchanged.',
         soundReloadHint: 'The toggle takes effect immediately; plugin code changes need only a page refresh.',
+        tot: 'Meow tree (/ToT)',
+        totHint: 'The /ToT state-machine settings are maintained by the user; the AI only reads them. A snapshot is taken when each /ToT starts, so mid-run edits do not affect a running tree. Duration is in milliseconds; 0 = unlimited. max_tokens / max_cost / min_score_threshold use 0 as disabled (scores are 0..100).',
+        totMaxCostHint: 'DSH currently provides no model pricing API, so max_cost is not enforced and is reported as unmetered in summaries.',
+        totMaxExplorationDepth: 'Max exploration depth (root is layer 1)',
+        totMaxDirectionsPerScore: 'Max directions per round',
+        totMaxSubagentsTotal: 'Max subagents total',
+        totMaxDuration: 'Total duration budget (ms, 0=unlimited)',
+        totMaxTokens: 'Token budget (0=unlimited)',
+        totMaxCost: 'Cost budget (0=unlimited, currently unmetered)',
+        totDirectionOrder: 'Direction order',
+        totOrderDesc: 'Score high to low (stable ties)',
+        totOrderAsc: 'Score low to high (stable ties)',
+        totMinScoreThreshold: 'Minimum score to dispatch (0=off)',
+        totConcurrency: 'Concurrency (1=serial)',
+        totPerSubagentTimeout: 'Per-subagent timeout (ms, 0=unlimited)',
+        totAllowAiStopSuggestion: 'Accept stop_further_search suggestions',
+        totStopOnSuccess: 'Stop later directions after a success',
+        totMaxScoreRounds: 'Max exploration rounds',
+        totMaxPriorFailureChars: 'prior_failures char limit',
       },
     }
 
@@ -434,6 +489,68 @@ window.__ModuleLoader__.load({
         : 'https://api.deepseek.com/beta'
 
       const updateCoder = (patch) => { save('coder', { ...coder, ...patch }) }
+      // 喵树配置：老配置里没有 tot 字段时按默认值渲染，与宿主侧回落一致。
+      const totRaw = snapshot.value.tot && typeof snapshot.value.tot === 'object' ? snapshot.value.tot : {}
+      const totInt = (key, min, max) => {
+        const raw = totRaw[key]
+        if (typeof raw !== 'number' || !Number.isFinite(raw)) return DEFAULT_TOT_CONFIG[key]
+        const value = Math.trunc(raw)
+        if (value < min) return DEFAULT_TOT_CONFIG[key]
+        if (max !== undefined && value > max) return DEFAULT_TOT_CONFIG[key]
+        return value
+      }
+      const totBool = (key) => (typeof totRaw[key] === 'boolean' ? totRaw[key] : DEFAULT_TOT_CONFIG[key])
+      const tot = {
+        max_exploration_depth: totInt('max_exploration_depth', 1),
+        max_directions_per_score: totInt('max_directions_per_score', 1),
+        max_subagents_total: totInt('max_subagents_total', 1),
+        max_duration: totInt('max_duration', 0),
+        max_tokens: totInt('max_tokens', 0),
+        max_cost: totInt('max_cost', 0),
+        direction_order: totRaw.direction_order === 'score_asc' ? 'score_asc' : 'score_desc',
+        min_score_threshold: totInt('min_score_threshold', 0, 100),
+        concurrency: totInt('concurrency', 1),
+        per_subagent_timeout: totInt('per_subagent_timeout', 0),
+        allow_ai_stop_suggestion: totBool('allow_ai_stop_suggestion'),
+        stop_on_success: totBool('stop_on_success'),
+        max_score_rounds: totInt('max_score_rounds', 1),
+        max_prior_failure_chars: totInt('max_prior_failure_chars', 0),
+      }
+      const updateTot = (patch) => { save('tot', { ...tot, ...patch }) }
+      const totNumberRow = (key, labelKey, min, max) => h('div', {
+        key: `tot-row-${key}-${snapshot.revision}`,
+        style: rowStyle,
+      },
+        h('span', { style: { ...labelStyle, minWidth: '240px' } }, t(labelKey)),
+        h('input', {
+          type: 'number',
+          min,
+          ...(max === undefined ? {} : { max }),
+          step: 1,
+          defaultValue: tot[key],
+          disabled: !writable,
+          style: { ...inputStyle, minWidth: '120px', maxWidth: '160px' },
+          onBlur: (event) => {
+            const parsed = Number.parseInt(event.target.value, 10)
+            if (!Number.isSafeInteger(parsed) || parsed < min) return
+            if (max !== undefined && parsed > max) return
+            updateTot({ [key]: parsed })
+          },
+          onKeyDown: (event) => { if (event.key === 'Enter') event.target.blur() },
+        }),
+      )
+      const totBoolRow = (key, labelKey) => h('div', {
+        key: `tot-bool-${key}-${snapshot.revision}`,
+        style: rowStyle,
+      },
+        h('input', {
+          type: 'checkbox',
+          checked: tot[key],
+          disabled: !writable,
+          onChange: (event) => { updateTot({ [key]: event.target.checked }) },
+        }),
+        h('span', { style: labelStyle }, t(labelKey)),
+      )
       const setVerifiers = (next) => { save('verifiers', next) }
       const updateVerifier = (index, patch) => {
         setVerifiers(verifiers.map((item, at) => at === index ? { ...item, ...patch } : item))
@@ -548,6 +665,37 @@ window.__ModuleLoader__.load({
           ),
           h('div', { style: hintStyle }, t('liveCompactThresholdsHint')),
         ) : null,
+
+        h('section', { style: sectionStyle },
+          h('div', { style: titleStyle }, t('tot')),
+          h('div', { style: hintStyle }, t('totHint')),
+          totNumberRow('max_exploration_depth', 'totMaxExplorationDepth', 1),
+          totNumberRow('max_directions_per_score', 'totMaxDirectionsPerScore', 1),
+          totNumberRow('max_subagents_total', 'totMaxSubagentsTotal', 1),
+          totNumberRow('max_duration', 'totMaxDuration', 0),
+          totNumberRow('max_tokens', 'totMaxTokens', 0),
+          totNumberRow('max_cost', 'totMaxCost', 0),
+          h('div', { style: hintStyle }, t('totMaxCostHint')),
+          h('div', { key: `tot-order-${snapshot.revision}`, style: rowStyle },
+            h('span', { style: { ...labelStyle, minWidth: '240px' } }, t('totDirectionOrder')),
+            h('select', {
+              value: tot.direction_order,
+              disabled: !writable,
+              style: { ...selectStyle, minWidth: '260px' },
+              onChange: (event) => { updateTot({ direction_order: event.target.value === 'score_asc' ? 'score_asc' : 'score_desc' }) },
+            },
+              h('option', { value: 'score_desc' }, t('totOrderDesc')),
+              h('option', { value: 'score_asc' }, t('totOrderAsc')),
+            ),
+          ),
+          totNumberRow('min_score_threshold', 'totMinScoreThreshold', 0, 100),
+          totNumberRow('concurrency', 'totConcurrency', 1),
+          totNumberRow('per_subagent_timeout', 'totPerSubagentTimeout', 0),
+          totBoolRow('allow_ai_stop_suggestion', 'totAllowAiStopSuggestion'),
+          totBoolRow('stop_on_success', 'totStopOnSuccess'),
+          totNumberRow('max_score_rounds', 'totMaxScoreRounds', 1),
+          totNumberRow('max_prior_failure_chars', 'totMaxPriorFailureChars', 0),
+        ),
 
         h('section', { style: sectionStyle },
           h('div', { style: titleStyle }, t('gitIdentity')),
@@ -2205,12 +2353,96 @@ const COMPLETION_ACCOMP = [
     }
 
     /**
+     * 把 `/ToT`、`/tot`、`/喵树` 桥接到宿主命令 `/tot`。
+     *
+     * 宿主命令名只能是小写 ASCII（`^[a-z][a-z0-9_-]*$`），所以自定义插件
+     * 无法直接注册 `/ToT`；这里注册一个 slash source 接管带参数的中文/大写
+     * 拼写，claim 的 submit 调 `remote.commands.execute(sessionId, '/tot ...')`。
+     * 输入触发服务不可用时只是不提供 `/ToT` 别名，不影响设置页。
+     * @param ctx - 客户端根 context。
+     */
+    function registerTotSlashSource(ctx) {
+      if (typeof ctx.inject !== 'function') return
+      ctx.inject(['inputTriggers'], (scope) => {
+        const inputTriggers = scope.inputTriggers
+        if (inputTriggers === undefined || typeof inputTriggers.registerSource !== 'function') return
+        const TOKEN_RE = /^\/(?:ToT|tot|喵树)$/u
+        const LINE_RE = /^\/(?:ToT|tot|喵树)(?=\s|$)/u
+        const makeClaim = (sessionId, token) => ({
+          name: 'tot',
+          token: `${token} `,
+          hint: '<需求>',
+          submit: async (args, _actx, attachments) => {
+            if (Array.isArray(attachments) && attachments.length > 0) {
+              return { kind: 'error', text: '/ToT 不支持附件，请把需求写在命令文本里。' }
+            }
+            const text = typeof args === 'string' ? args.trim() : ''
+            const line = text.length === 0 ? '/tot' : `/tot ${text}`
+            try {
+              const result = await ctx.remote.commands.execute(sessionId, line, [])
+              if (!result.ok) return { kind: 'error', text: `${result.error.message} (${result.error.code})` }
+              if (result.value === undefined) return { kind: 'error', text: 'unknown or malformed command: /tot' }
+              return result.value.result.kind === 'error'
+                ? { kind: 'error', text: result.value.result.text }
+                : { kind: 'success' }
+            } catch (error) {
+              return { kind: 'error', text: error instanceof Error ? error.message : String(error) }
+            }
+          },
+        })
+        const source = {
+          trigger: '/',
+          name: 'meow-tot',
+          order: -1,
+          showGroupTitle: false,
+          async candidates(_session, req) {
+            if (req?.position !== undefined && req.position !== 'leading') return []
+            const query = typeof req?.query === 'string' ? req.query : ''
+            if (query.length > 0) {
+              const lower = query.toLowerCase()
+              const matches = 'tot'.startsWith(lower) || '喵树'.startsWith(query)
+              if (!matches) return []
+            }
+            return [{
+              name: 'ToT',
+              label: '喵树',
+              description: '三层喵树探索与调度（/ToT <需求>）',
+              hint: '<需求>',
+            }]
+          },
+          onPick(pick) {
+            return { claim: makeClaim(pick.session.sessionId, '/ToT') }
+          },
+          matchSpace(session, token) {
+            if (!TOKEN_RE.test(token)) return undefined
+            return { claim: makeClaim(session.sessionId, token) }
+          },
+          async matchEnter(session, line, _signal, envelope) {
+            if (!LINE_RE.test(line)) return undefined
+            if ((envelope?.attachments ?? 0) > 0) {
+              throw new Error('/ToT 不支持附件，请把需求写在命令文本里。')
+            }
+            const ws = line.search(/\s/u)
+            const token = ws === -1 ? line : line.slice(0, ws)
+            return { claim: makeClaim(session.sessionId, token) }
+          },
+          async matchClaim(session, token) {
+            if (!TOKEN_RE.test(token)) return undefined
+            return makeClaim(session.sessionId, token)
+          },
+        }
+        scope.effect(() => inputTriggers.registerSource(source), 'zh-meow: /ToT slash source')
+      })
+    }
+
+    /**
      * 浏览器半侧插件入口。
      * @param ctx - 客户端插件 context。
      */
     function apply(ctx) {
       const t = ctx.locale.bind(NS)
       ctx.effect(() => ctx.locale.register(NS, DICTS), 'zh-meow: settings locale')
+      registerTotSlashSource(ctx)
       const form = ctx.configForms.get(ENTRY_ID)
       const subscribe = (listener) => form.subscribe(listener)
       const getSnapshot = () => form.getSnapshot()
@@ -2298,6 +2530,6 @@ const COMPLETION_ACCOMP = [
       })
     }
 
-    return { inject: ['slots', 'locale', 'configForms', 'remote'], apply }
+    return { inject: ['slots', 'locale', 'configForms', 'remote', 'remote.commands'], apply }
   },
 })
