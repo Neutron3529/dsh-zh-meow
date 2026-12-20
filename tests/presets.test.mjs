@@ -46,7 +46,11 @@ test('原版 preset 保持单体能力且不启用团队协议', () => {
   assert.match(original, /order: 2/)
   assert.match(original, /dsh-tool-fs-search/)
   assert.match(original, /subagent_fork/)
-  assert.match(original, /dsh-tool-workflow/)
+  // 官方 0.3.0-rc.4 移除了 workflow / ralph 工具（#10511），preset 不得再引用它们，
+  // 也不得残留只为它们服务的 workflowEngine isolation。
+  assert.ok(!original.includes('dsh-workflow-ptc'))
+  assert.ok(!original.includes('dsh-tool-workflow'))
+  assert.ok(!original.includes('workflowEngine'))
   assert.ok(!original.includes('teamRole'))
 })
 

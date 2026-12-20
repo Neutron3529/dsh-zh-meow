@@ -98,13 +98,5 @@
       "run_in_background": "作为后台 job 运行：立刻返回一个 job id 而不是干等；返回值会随完成通知一起到达喵。"
     },
     "enumValues": {}
-  },
-  "ralph": {
-    "description": "朝着一个不可变的目标跑一个前台 fresh-agent Ralph loop 喵。只在直接的人类明确要求 Ralph 或者 fresh-agent 迭代时才用喵。每一轮都会开一个全新的子 agent，它没有父对话、也没有之前的子 session；共享 workspace 就是长期记忆，跨轮次传递的只有一个有界结构化 report 喵。当某个 worker 报告完成、报告了一个具体的 blocker，或者到达轮次上限时，这个调用就返回哦。普通的长跑同 session 工作应该归 goal 工具管嘛。",
-    "parameters": {
-      "objective": "每一轮全新 Ralph round 都要面对的、不可变的完成目标喵。",
-      "maxRounds": "可选的正安全整数轮次上限，以部署的天花板为界喵。"
-    },
-    "enumValues": {}
   }
 }
