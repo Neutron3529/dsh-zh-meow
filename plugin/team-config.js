@@ -28,6 +28,10 @@
  *     `dsh.meow`。组装提示词时用当前会话的 route 与思考强度填充，拼成
  *     `user.name` 与 `user.email` 并写成 `meow:git-identity` 段落；三个模板全空表示
  *     不给模型任何 git 提交身份提示。见 `./git-identity.js`。
+ *   - `autoCommitReminder` 控制输入框 git 指示器的「提醒模型提交」开关：默认关闭。
+ *     勾选后，工作区干净时 checkbox 可交互；模型跑 write/bash 类工具使工作区出现
+ *     未提交修改时，向模型注入一次性提交提醒（同一脏周期只提醒一次）。
+ *     见 `./git-status.js` 与 `./git-commit-reminder.js`。
  *   - `blockingEnabled` / `completionEnabled` 分别控制「阻塞音」（AI 调用需要用户
  *     交互的工具：ask_user_question、exit_plan_mode、审批）与「完成音」（主会话
  *     结束时）的浏览器播放开关，默认都关闭。子代理结束不提示，只有主会话（lead）
@@ -142,6 +146,7 @@ export const Config = z.object({
   gitUserName: z.string().default(DEFAULT_GIT_IDENTITY.userName).volatile(),
   gitEmailLocal: z.string().default(DEFAULT_GIT_IDENTITY.emailLocal).volatile(),
   gitEmailDomain: z.string().default(DEFAULT_GIT_IDENTITY.emailDomain).volatile(),
+  autoCommitReminder: z.boolean().default(false).volatile(),
   blockingEnabled: z.boolean().default(false).volatile(),
   blockingFile: z.string().default('').volatile(),
   blockingVolume: z.number().min(0.1).max(4).default(2).volatile(),
@@ -260,6 +265,17 @@ export default class MeowTeamConfig extends Service {
       emailLocal: read(this.config.gitEmailLocal.get(), DEFAULT_GIT_IDENTITY.emailLocal),
       emailDomain: read(this.config.gitEmailDomain.get(), DEFAULT_GIT_IDENTITY.emailDomain),
     }
+  }
+
+  /**
+   * 「提醒模型提交」开关（输入框 git 指示器的 checkbox）。
+   *
+   * 默认关闭：只有主人显式勾选，`./git-commit-reminder.js` 才会在 write/bash 后
+   * 检测工作区并提醒模型提交 git。每次读取都取 volatile 引用，设置页保存后即时生效。
+   * @returns {boolean} true 表示已启用提醒。
+   */
+  autoCommitReminder() {
+    return this.config.autoCommitReminder.get() === true
   }
 
   /** 音量倍数归一化：非法/越界回落到默认 2。 */

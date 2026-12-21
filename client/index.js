@@ -143,6 +143,11 @@ window.__ModuleLoader__.load({
         gitEmailLocal: '前半',
         gitEmailDomain: '后半',
         gitIdentityHint: '模型执行 git commit 时用这个身份；主人当场指定了 git 用户就按主人说的。三段都可以写占位符 ${提供商} / ${模型名} / ${思考强度}（也认 ${provider} / ${model} / ${effort}），每次组装按当前模型与思考强度填充。三段全留空 = 不给模型任何 git 提交身份提示。',
+        gitSeat: 'git 状态',
+        gitNoRepo: '无仓库',
+        gitUncommitted: '有未提交的修改',
+        gitRemindCommit: '提醒模型提交修改',
+        gitSeatHint: '勾选后，模型用 write/bash 让工作区出现未提交修改时，会提醒它提交一次 git（同一批修改只提醒一次）。工作区干净时才能勾选，已有未提交修改时置灰。',
         sound: '交互声音提醒',
         blockingSound: '阻塞音提醒（需要用户交互时）',
         completionSound: '完成音提醒（主会话结束时）',
@@ -246,6 +251,11 @@ window.__ModuleLoader__.load({
         gitEmailLocal: 'local part',
         gitEmailDomain: 'domain',
         gitIdentityHint: 'The identity the model uses for git commit; an explicit git user from the user wins. All three fields accept ${提供商} / ${模型名} / ${思考强度} (also ${provider} / ${model} / ${effort}), filled with the current model and reasoning effort at assembly time. Leave all three empty = no git commit identity guidance at all.',
+        gitSeat: 'Git status',
+        gitNoRepo: 'No repository',
+        gitUncommitted: 'Uncommitted changes',
+        gitRemindCommit: 'Remind the model to commit',
+        gitSeatHint: 'When checked, after the model uses write/bash and the workspace gains uncommitted changes, it is reminded once to commit git (once per batch of changes). Checkable only when the workspace is clean; greyed out while changes are uncommitted.',
         sound: 'Interaction sound alerts',
         blockingSound: 'Blocking alert (when the user is needed)',
         completionSound: 'Completion alert (when the main session ends)',
@@ -307,6 +317,23 @@ window.__ModuleLoader__.load({
       color: 'inherit',
       cursor: 'pointer',
       fontSize: '12px',
+    }
+    // 输入框 git 指示器：贴在权限排旁的小标签，文案不换行、整体半透明弱化。
+    const gitSeatStyle = {
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: '5px',
+      fontSize: '12px',
+      lineHeight: '20px',
+      color: 'inherit',
+      opacity: 0.82,
+      whiteSpace: 'nowrap',
+      padding: '0 2px',
+    }
+    const gitCheckboxStyle = {
+      margin: 0,
+      cursor: 'inherit',
+      accentColor: 'currentColor',
     }
 
     /**
@@ -2436,6 +2463,86 @@ const COMPLETION_ACCOMP = [
     }
 
     /**
+     * 输入框 git 状态指示器（挂在 conversation.input.left，权限排旁）。
+     *
+     * 三态以 git status 为准（主人确认的映射）：
+     *   - 无仓库：只显示「git: 无仓库」，没有 checkbox；
+     *   - 脏（有未提交修改）：「git: <分支> 有未提交的修改」，checkbox 置灰；
+     *   - 干净：「git: <分支> 提醒模型提交修改」，checkbox 可交互。
+     * checkbox 读写全局 `autoCommitReminder` 设置；置灰只禁用交互、不改存储值。
+     *
+     * git 状态经宿主 `meow-git-status` 命令拉取：DSH 的 client↔host 动态数据通道
+     * 受限（Remote 事件只能转发白名单、session 事件类型要内核注册），命令是唯一
+     * 确定可用的查询通道，状态以 JSON 文本携带。挂载时查一次，之后窗口聚焦与
+     * 低频定时刷新，尽量跟上工作区变化。
+     * @param props - 槽位 props：`sessionId`、注入的 `queryGitStatus` / `form` 等与 `t`。
+     * @returns 指示器元素；查询未就绪时渲染一个占位，不打扰布局。
+     */
+    function GitStatusSeat(props) {
+      const t = typeof props.t === 'function' ? props.t : (key) => key
+      const snapshot = useForm(props)
+      const queryGitStatus = typeof props.queryGitStatus === 'function' ? props.queryGitStatus : null
+      const [gitState, setGitState] = React.useState(null)
+
+      // checkbox 勾选态：全局 autoCommitReminder；老配置缺这个字段时视为关闭。
+      const autoCommitReminder = snapshot.value !== undefined && snapshot.value !== null
+        ? snapshot.value.autoCommitReminder === true
+        : false
+
+      const refresh = React.useCallback(async () => {
+        if (queryGitStatus === null) return
+        const state = await queryGitStatus()
+        if (state !== null && typeof state === 'object') setGitState(state)
+      }, [queryGitStatus])
+
+      React.useEffect(() => {
+        void refresh()
+        // 低频定时 + 窗口聚焦刷新：write/bash 之后指示器最多延迟一个周期或下一次
+        // 聚焦时跟上；间隔取得保守，避免频繁触发宿主侧 git status。
+        const timer = setInterval(() => { void refresh() }, 20000)
+        const onFocus = () => { void refresh() }
+        window.addEventListener('focus', onFocus)
+        return () => {
+          clearInterval(timer)
+          window.removeEventListener('focus', onFocus)
+        }
+      }, [refresh])
+
+      const save = (field, next) => {
+        if (props.form === undefined || typeof props.form.set !== 'function') return
+        props.form.set(field, next).catch(() => {})
+      }
+
+      // 查询未就绪 / 无会话：占位。
+      if (gitState === null) {
+        return h('span', { style: gitSeatStyle, title: t('gitSeat') }, 'git: …')
+      }
+
+      if (gitState.kind === 'no-repo') {
+        return h('span', { style: gitSeatStyle, title: t('gitSeatHint') }, `git: ${t('gitNoRepo')}`)
+      }
+
+      // 分支名读不到（空仓库 / detached）时用占位，与宿主侧 git-status.js 一致。
+      const branch = typeof gitState.branch === 'string' && gitState.branch.length > 0
+        ? gitState.branch
+        : '(no branch)'
+      const dirty = gitState.dirty === true
+      const statusText = dirty ? t('gitUncommitted') : t('gitRemindCommit')
+
+      return h('span', { style: gitSeatStyle, title: t('gitSeatHint') },
+        h('span', null, `git: ${branch} ${statusText}`),
+        h('input', {
+          type: 'checkbox',
+          style: gitCheckboxStyle,
+          checked: autoCommitReminder,
+          disabled: dirty,
+          'aria-label': t('gitRemindCommit'),
+          onChange: (event) => { save('autoCommitReminder', event.target.checked) },
+        }),
+      )
+    }
+
+    /**
      * 浏览器半侧插件入口。
      * @param ctx - 客户端插件 context。
      */
@@ -2454,6 +2561,34 @@ const COMPLETION_ACCOMP = [
         locale: NS,
         inject: () => ({ form, subscribe, getSnapshot }),
       }, MeowTeamSettings)), 'zh-meow: settings section')
+
+      // 输入框 git 状态指示器：注册到 conversation.input.left（权限排旁的 list 槽）。
+      // inject 按会话提供查询回调与配置表单；git 状态经宿主 meow-git-status 命令拉取
+      // （DSH 的 client↔host 动态数据通道受限，命令是唯一确定可用的查询通道）。
+      ctx.effect(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+        name: 'conversation.input.left',
+        id: 'meow-git-status',
+        locale: NS,
+        inject: (sessionId) => ({
+          form,
+          subscribe,
+          getSnapshot,
+          queryGitStatus: async () => {
+            try {
+              const result = await ctx.remote.commands.execute(sessionId, '/meow-git-status', [])
+              if (result !== null && typeof result === 'object' && result.ok === true
+                && result.value !== null && typeof result.value === 'object'
+                && result.value.result !== null && typeof result.value.result === 'object'
+                && result.value.result.kind === 'success' && typeof result.value.result.text === 'string') {
+                return JSON.parse(result.value.result.text)
+              }
+            } catch {
+              // 命令不可用 / JSON 解析失败：返回 null，指示器保持占位。
+            }
+            return null
+          },
+        }),
+      }, GitStatusSeat)), 'zh-meow: git status seat')
 
       // ── 交互声音提醒 ─────────────────────────────────────────────
       // 读 volatile 配置；配置服务不可用时按关闭处理，监听器永远不应该因为配置问题抛错。

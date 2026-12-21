@@ -37,6 +37,12 @@
     - id: meow-team-config
       name: '@local/dsh-zh-meow/team-config'
 
+    # 延后提交提醒 + git 状态查询命令：监听 tools/post-execute，write/bash 让工作区
+    # 变脏且「提醒模型提交」勾选时提醒模型一次；注册 meow-git-status 命令供输入框
+    # git 指示器拉取三态。挂顶层（同官方 workspace-changes），全局接收工具事件。
+    - id: zh-meow-git-commit-reminder
+      name: '@local/dsh-zh-meow/git-commit-reminder'
+
     # 喵树（/ToT）：三层调度器的宿主机行。挂顶层而不是单个 preset 里，
     # 这样任意 preset 的会话都能使用 /ToT；工具可见性按 agent 作用域控制。
     - id: zh-meow-tot

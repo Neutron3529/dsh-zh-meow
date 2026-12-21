@@ -17,6 +17,7 @@
     "./delegate": "./plugin/delegate.js",
     "./cleanup": "./plugin/cleanup.js",
     "./tot": "./plugin/tot.js",
+    "./git-commit-reminder": "./plugin/git-commit-reminder.js",
     "./package.json": "./package.json"
   },
   "dsh": {
