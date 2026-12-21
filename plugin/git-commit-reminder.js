@@ -245,4 +245,40 @@ export async function apply(ctx) {
       reminded.delete(session.id)
     }
   })
+
+  // git 状态查询命令：输入框 git 指示器用它拉取分支 / 仓库状态显示。
+  // 指示器只在挂载 / 会话切换时查一次（不做定时 / 聚焦刷新），命令调用频率因此很低。
+  ctx.inject(['commands'], (commandCtx) => {
+    try {
+      commandCtx.commands.register({
+        name: 'meow-git-status',
+        description: '查询当前会话工作区的 git 状态（输入框 git 指示器内部使用）',
+        handler: ({ agent }) => gitStatusHandler(ctx, agent, runGit),
+      })
+    } catch (error) {
+      ctx.logger?.warn?.('zh-meow: meow-git-status command registration failed', error)
+    }
+  })
+}
+
+/**
+ * `meow-git-status` 命令的 handler：检测当前会话工作区的 git 状态。
+ *
+ * 检测思路与 forge 的 inspectCheckout 一致：向上爬找仓库根、读当前分支、
+ * `git status --porcelain` 判脏（见 `./git-status.js`）。`CommandResult` 的 success
+ * 变体只能携带 `text`，所以状态序列化成 JSON 文本返回，由浏览器半侧 `JSON.parse`
+ * 还原。无会话 / 无工作区目录 / git 不可用时一律回落 `no-repo`。
+ * @param {object} ctx - 插件 context（读 `workingDirectory` 服务）。
+ * @param {object} [agent] - 命令调用所属的 agent（取其 session）。
+ * @param {(args: readonly string[]) => Promise<{ stdout: string, stderr: string, code: number }>} runGit
+ * @returns {Promise<{ kind: 'success', text: string }>} JSON 文本包裹的状态快照。
+ */
+export async function gitStatusHandler(ctx, agent, runGit) {
+  const empty = { kind: 'no-repo', branch: '', dirty: false }
+  const session = agent?.session
+  if (session === undefined) return { kind: 'success', text: JSON.stringify(empty) }
+  const cwd = readWorkspaceCwd(ctx, session)
+  if (cwd === null) return { kind: 'success', text: JSON.stringify(empty) }
+  const state = normalizeGitState(await detectGitState(cwd, runGit))
+  return { kind: 'success', text: JSON.stringify(state) }
 }

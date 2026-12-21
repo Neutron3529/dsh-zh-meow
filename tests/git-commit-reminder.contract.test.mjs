@@ -51,9 +51,11 @@ test('Host 插件监听轮次开始与首次写入后两个时机，注入一次
   assert.match(host, /ctx\.on\('tools\/post-execute'/)
   assert.match(host, /maybeRemindAfterWrite/)
   assert.match(host, /ctx\.on\('session\/disposed'/)
-  // 提醒文案走 agent.inject 的一次性用户消息；meow-git-status 命令已删除。
+  // 提醒文案走 agent.inject 的一次性用户消息。
   assert.match(host, /agent\.inject\(createNotice\(REMINDER_TEXT\)\)/)
-  assert.ok(!host.includes('meow-git-status'), 'meow-git-status 命令应已删除')
+  // meow-git-status 命令保留：指示器挂载 / 会话切换时拉取分支 / 仓库状态显示。
+  assert.match(host, /name: 'meow-git-status'/)
+  assert.match(host, /ctx\.inject\(\['commands'\]/)
 })
 
 test('MUTATING_TOOLS 覆盖文件写入与命令执行工具（首次写入后时机用）', () => {
@@ -62,26 +64,29 @@ test('MUTATING_TOOLS 覆盖文件写入与命令执行工具（首次写入后�
   }
 })
 
-test('client bundle 注册 conversation.input.left 提交提醒开关（两个 checkbox）', () => {
+test('client bundle 注册 conversation.input.left 提交提醒开关 + git 状态（两个 checkbox）', () => {
   assert.match(client, /ctx\.slots\.inject\('conversation\.input\.left'/)
   assert.match(client, /id: 'meow-commit-reminder'/)
   assert.match(client, /function GitStatusSeat/)
-  // 两个开关读写配置；指示器不再调用 meow-git-status 查询。
+  // 两个开关读写配置。
   assert.match(client, /checkbox\('commitReminderTurnStart'/)
   assert.match(client, /checkbox\('commitReminderFirstWrite'/)
   assert.match(client, /value\.commitReminderTurnStart !== false/)
   assert.match(client, /value\.commitReminderFirstWrite !== false/)
-  assert.ok(!client.includes("'/meow-git-status'"), '指示器不应再调用 meow-git-status 命令')
+  // git 状态显示 + 查询：指示器经 meow-git-status 拉取分支 / 仓库状态。
+  assert.match(client, /remote\.commands\.execute\(sessionId, '\/meow-git-status'/)
+  assert.match(client, /git: \$\{branchText\}/)
+  // 查询频率压低：只依赖 sessionId，不做定时刷新。
+  assert.ok(!client.includes('setInterval'), '指示器不应定时刷新 meow-git-status')
 })
 
 test('client 提交提醒文案键齐全（zh + en 两套词典都声明）', () => {
-  for (const key of ['commitReminderLabel', 'reminderTurnStart', 'reminderFirstWrite', 'gitSeatHint']) {
+  for (const key of ['gitNoRepo', 'commitReminderLabel', 'reminderTurnStart', 'reminderFirstWrite', 'gitSeatHint']) {
     const occurrences = client.split(`${key}:`).length - 1
     assert.ok(occurrences >= 2, `文案键 ${key} 应在 zh 与 en 两套词典里各出现一次`)
   }
-  // git 状态文本与单 checkbox 文案已随「两个提交提醒开关」重构删除。
+  // 单 checkbox 文案已随「两个提交提醒开关」重构删除。
   assert.ok(!client.includes('gitRemindBeforeTurn'), 'gitRemindBeforeTurn 应已删除')
-  assert.ok(!client.includes('gitNoRepo'), 'gitNoRepo 应已删除')
 })
 
 test('git-status 纯逻辑导出状态检测辅助', () => {
