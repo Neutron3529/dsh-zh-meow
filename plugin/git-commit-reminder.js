@@ -54,19 +54,119 @@ export const REMINDER_TEXT = [
 /** git 输出上限（字节）；与 workspace-changes 的 `outputMaxBytes` 默认一致。 */
 const GIT_OUTPUT_MAX_BYTES = 8 * 1024 * 1024
 
+/** 终止 git 子进程后的等待宽限（毫秒）；与官方 workspace-changes 的 GitRunner 一致。 */
+const GIT_TERMINATE_GRACE_MS = 2000
+
+/**
+ * 跑 git 的安全环境清洗（借鉴官方 workspace-changes 的 GitRunner，等价于 forge
+ * inspectCheckout 的 GIT_PREFIX 安全参数）：禁交互式凭据提示、禁可选锁
+ * （GIT_OPTIONAL_LOCKS=0 等价 --no-optional-locks）、固定 locale 让输出可预测；
+ * GIT_CONFIG_COUNT=0 屏蔽 ambient GIT_CONFIG_KEY_n 配置注入。
+ */
+const GIT_SAFE_ENV = {
+  GIT_CONFIG_COUNT: '0',
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_OPTIONAL_LOCKS: '0',
+  LC_ALL: 'C',
+}
+
+/**
+ * 从插件 context 解析 subprocess 服务；不可用返回 null。
+ *
+ * 同时认声明式注入（ctx.subprocess）与动态查询（ctx.get('subprocess')）两种形态；
+ * 服务缺失或形态不全（缺 resolveExecutable / spawn）都返回 null，由调用方回落。
+ * @param {object} [ctx] - 插件 context。
+ * @returns {object | null} subprocess 服务。
+ */
+function resolveSubprocess(ctx) {
+  if (ctx === null || typeof ctx !== 'object') return null
+  const fromGet = typeof ctx.get === 'function' ? ctx.get('subprocess') : undefined
+  const subprocess = ctx.subprocess ?? fromGet
+  return subprocess !== null && typeof subprocess === 'object'
+    && typeof subprocess.resolveExecutable === 'function'
+    && typeof subprocess.spawn === 'function'
+    ? subprocess
+    : null
+}
+
 /**
  * 构造一个带超时的 git 命令执行器。
  *
+ * 优先走 DSH 的 subprocess 服务（借鉴官方 workspace-changes 的 GitRunner 与 forge
+ * inspectCheckout）：resolveExecutable 找 git、spawn 跑命令、AbortSignal.timeout
+ * 超时、GIT_SAFE_ENV 清洗环境、graceMs 终止宽限。context 没有 subprocess 服务时
+ * （纯 Node 单测 / 宿主未挂载）回落 node:child_process 的 execFile，保证任何环境
+ * 都能降级工作。
+ *
  * git 不存在、超时或命令失败都归一成 `{ stdout, stderr, code }`，不抛错；
  * 上层 {@link detectGitState} 据此降级。
- * @param {object} [logger] - 宿主日志器（保留接口，当前不额外记录）。
+ * @param {object} [ctx] - 插件 context；有 subprocess 服务时走原生跑法。
  * @returns {(args: readonly string[]) => Promise<{ stdout: string, stderr: string, code: number }>}
  */
-export function createGitRunner(logger) {
+export function createGitRunner(ctx) {
+  const subprocess = resolveSubprocess(ctx)
+  if (subprocess !== null) return createSubprocessGitRunner(subprocess)
+  return createExecFileGitRunner()
+}
+
+/**
+ * subprocess 跑法：懒解析 git 路径并缓存（失败缓存 null 直接降级），spawn 跑命令，
+ * 超时 / spawn 失败 / 读取失败一律归一成失败结果，不抛错。
+ * @param {object} subprocess - DSH subprocess 服务。
+ * @returns {(args: readonly string[]) => Promise<{ stdout: string, stderr: string, code: number }>}
+ */
+function createSubprocessGitRunner(subprocess) {
+  let executablePromise = null
+  const resolveGit = () => {
+    executablePromise ??= subprocess.resolveExecutable('git').catch(() => null)
+    return executablePromise
+  }
+  return async (args) => {
+    const executable = await resolveGit()
+    if (executable === null) return { stdout: '', stderr: 'git: not found', code: 1 }
+    const timeout = AbortSignal.timeout(DEFAULT_GIT_TIMEOUT_MS)
+    try {
+      const handle = subprocess.spawn({
+        argv: [executable, ...args],
+        cwd: process.cwd(),
+        stdio: {
+          stdin: 'ignore',
+          stdout: { maxBytes: GIT_OUTPUT_MAX_BYTES },
+          stderr: { maxBytes: GIT_OUTPUT_MAX_BYTES },
+        },
+        graceMs: GIT_TERMINATE_GRACE_MS,
+        signal: timeout,
+        env: { ...GIT_SAFE_ENV },
+      })
+      const outcome = await handle.done
+      if (timeout.aborted) {
+        return { stdout: '', stderr: `git timed out after ${DEFAULT_GIT_TIMEOUT_MS}ms`, code: 1 }
+      }
+      const stdout = handle.collected.stdout?.readFrom(0) ?? { text: '', lossy: false }
+      const stderr = handle.collected.stderr?.readFrom(0).text ?? ''
+      return {
+        stdout: typeof stdout.text === 'string' ? stdout.text : '',
+        stderr: typeof stderr === 'string' ? stderr : '',
+        code: typeof outcome.exitCode === 'number' ? outcome.exitCode : 1,
+      }
+    } catch (error) {
+      // spawn 失败 / 超时被杀 / 读取失败：归一成失败结果，不抛错。
+      return { stdout: '', stderr: String(error?.message ?? error), code: 1 }
+    }
+  }
+}
+
+/**
+ * execFile 回落跑法：subprocess 服务不可用（纯 Node 单测 / 宿主未挂载）时用，
+ * 行为与 subprocess 跑法一致（同样的超时、输出上限与环境清洗），归一结果不抛错。
+ * @returns {(args: readonly string[]) => Promise<{ stdout: string, stderr: string, code: number }>}
+ */
+function createExecFileGitRunner() {
   return (args) => new Promise((resolve) => {
     execFile('git', [...args], {
       timeout: DEFAULT_GIT_TIMEOUT_MS,
       maxBuffer: GIT_OUTPUT_MAX_BYTES,
+      env: { ...process.env, ...GIT_SAFE_ENV },
     }, (error, stdout, stderr) => {
       // error.code 为 undefined 表示进程没能启动（git 不存在 / 超时被杀）。
       if (error !== null && error.code === undefined) {
@@ -221,7 +321,7 @@ export async function apply(ctx) {
 
   /** 会话级「已提醒」标记：sessionId → true。两个时机共享。 */
   const reminded = new Map()
-  const runGit = createGitRunner(ctx.logger)
+  const runGit = createGitRunner(ctx)
 
   // 轮次开始时提醒：异步检测 fire-and-forget，不阻塞 session 事件分发。
   ctx.on('session/event', (session, event) => {

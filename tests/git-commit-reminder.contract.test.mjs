@@ -94,3 +94,20 @@ test('git-status 纯逻辑导出状态检测辅助', () => {
   assert.match(gitStatus, /export function findRepoRoot/)
   assert.match(gitStatus, /export function normalizeGitState/)
 })
+
+test('Host git runner 借鉴 workspace-changes：subprocess 跑法 + 安全 env + execFile 回落', () => {
+  // 安全环境清洗常量存在（禁可选锁 / 禁交互 / 固定 locale / 屏蔽 ambient 配置）。
+  assert.match(host, /GIT_SAFE_ENV/)
+  assert.match(host, /GIT_OPTIONAL_LOCKS/)
+  // subprocess 跑法：resolveExecutable 找 git、spawn 跑命令。
+  assert.match(host, /resolveExecutable/)
+  assert.match(host, /subprocess\.spawn/)
+  // execFile 回落保留（纯 Node 单测 / 宿主未挂载 subprocess 时降级）。
+  assert.match(host, /execFile\('git'/)
+})
+
+test('client 指示器查询压到会话内一次：gitStateCache 缓存', () => {
+  assert.match(client, /const gitStateCache = new Map\(\)/)
+  assert.match(client, /gitStateCache\.get\(sessionId\)/)
+  assert.match(client, /gitStateCache\.set\(sessionId, state\)/)
+})

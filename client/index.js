@@ -2469,6 +2469,11 @@ const COMPLETION_ACCOMP = [
       })
     }
 
+    // git 状态缓存：sessionId → 状态快照。指示器查询压到「会话生命周期内只查一次」：
+    // 组件卸载重挂载时命中缓存不再调 meow-git-status 命令，把命令调用记录进一步压低。
+    // 页面刷新会丢缓存（内存态），刷新后再查一次——这是前端状态丢失的固有问题。
+    const gitStateCache = new Map()
+
     /**
      * 输入框提交提醒开关 + git 状态（挂在 conversation.input.left，权限排旁）。
      *
@@ -2476,8 +2481,9 @@ const COMPLETION_ACCOMP = [
      * checkbox（默认都启用）：
      *   - 「轮次开始时」：每轮对话开始时检测工作区，有未提交修改就提醒模型先提交；
      *   - 「首次写入后」：模型 write/bash 改动工作区后检测，有未提交修改就提醒提交。
-     * git 状态经宿主 meow-git-status 命令拉取，但只在挂载 / 会话切换时查一次
-     * （不做定时 / 聚焦刷新），把命令调用频率压到最低；分支名在会话期间一般不变。
+     * git 状态经宿主 meow-git-status 命令拉取，但压到会话生命周期内只查一次：
+     * 命中 gitStateCache 不再调命令，组件卸载重挂载也不重查（不做定时 / 聚焦刷新）；
+     * 页面刷新会丢缓存再查一次。分支名在会话期间一般不变。
      * @param props - 槽位 props：`sessionId`、注入的 `queryGitStatus` / `form` 等与 `t`。
      * @returns 指示器元素；查询未就绪时渲染一个占位。
      */
@@ -2496,18 +2502,27 @@ const COMPLETION_ACCOMP = [
       const turnStart = value.commitReminderTurnStart !== false
       const firstWrite = value.commitReminderFirstWrite !== false
 
-      // 查询频率压到最低：只在挂载 / 会话切换（sessionId 变化）时查一次，不做定时 /
-      // 聚焦刷新，避免 meow-git-status 频繁调用。
+      // 查询频率压到最低：会话生命周期内只查一次——命中 gitStateCache 直接用，
+      // 组件卸载重挂载不重查；sessionId 变化时查新会话。不做定时 / 聚焦刷新。
       React.useEffect(() => {
         const sessionId = props.sessionId
         if (sessionId === undefined) return
+        // 会话内只查一次：缓存命中直接用，不再调 meow-git-status 命令。
+        const cached = gitStateCache.get(sessionId)
+        if (cached !== undefined) {
+          setGitState(cached)
+          return
+        }
         const query = queryRef.current
         if (typeof query !== 'function') return
         let cancelled = false
         void (async () => {
           try {
             const state = await query()
-            if (!cancelled && state !== null && typeof state === 'object') setGitState(state)
+            if (!cancelled && state !== null && typeof state === 'object') {
+              gitStateCache.set(sessionId, state)
+              setGitState(state)
+            }
           } catch {
             // 查询失败：保持占位，下次会话切换再试。
           }
@@ -2569,8 +2584,8 @@ const COMPLETION_ACCOMP = [
       }, MeowTeamSettings)), 'zh-meow: settings section')
 
       // 输入框提交提醒开关 + git 状态：注册到 conversation.input.left（权限排旁的 list 槽）。
-      // git 状态经宿主 meow-git-status 命令拉取，指示器只在挂载 / 会话切换时查一次
-      // （不做定时 / 聚焦刷新），把命令调用频率压到最低。
+      // git 状态经宿主 meow-git-status 命令拉取，指示器压到会话生命周期内只查一次
+      // （命中 gitStateCache 不重查，不做定时 / 聚焦刷新），把命令调用记录压到最低。
       ctx.effect(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
         name: 'conversation.input.left',
         id: 'meow-commit-reminder',

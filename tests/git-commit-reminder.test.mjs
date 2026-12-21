@@ -14,6 +14,7 @@ import test from 'node:test'
 import {
   MUTATING_TOOLS,
   REMINDER_TEXT,
+  createGitRunner,
   maybeRemindAfterWrite,
   maybeRemindAtTurnStart,
 } from '../plugin/git-commit-reminder.js'
@@ -218,4 +219,37 @@ test('完整未提交周期：脏提醒 → 再脏不重复 → 提交变干净�
   assert.equal(reminded.has('s1'), false)
   await maybeRemindAtTurnStart(ctx, mockSession(), reminded, unusedRunGit, notice, { detect: dirty })
   assert.equal(injected.length, 2)
+})
+
+// ── createGitRunner ─────────────────────────────────────────
+
+test('createGitRunner：有 subprocess 服务时走原生跑法并归一结果', async () => {
+  const spawned = []
+  const subprocess = {
+    resolveExecutable: async () => '/usr/bin/git',
+    spawn: (spec) => {
+      spawned.push(spec)
+      return {
+        done: Promise.resolve({ exitCode: 0 }),
+        collected: {
+          stdout: { readFrom: () => ({ text: 'main\n', lossy: false }) },
+          stderr: { readFrom: () => ({ text: '', lossy: false }) },
+        },
+      }
+    },
+  }
+  const ctx = { get: (name) => (name === 'subprocess' ? subprocess : undefined) }
+  const runGit = createGitRunner(ctx)
+  const result = await runGit(['-C', '/repo', 'rev-parse', '--abbrev-ref', 'HEAD'])
+  assert.deepEqual(result, { stdout: 'main\n', stderr: '', code: 0 })
+  assert.equal(spawned.length, 1)
+  assert.deepEqual(spawned[0].argv, ['/usr/bin/git', '-C', '/repo', 'rev-parse', '--abbrev-ref', 'HEAD'])
+})
+
+test('createGitRunner：subprocess 服务缺失时回落 execFile，归一结果不抛错', async () => {
+  const runGit = createGitRunner(null)
+  const result = await runGit(['--version'])
+  assert.equal(typeof result.stdout, 'string')
+  assert.equal(typeof result.stderr, 'string')
+  assert.equal(typeof result.code, 'number')
 })
