@@ -122,3 +122,21 @@ test('Host 插件声明 subprocess 依赖，resolveSubprocess 走 ctx.get 而非
   // without inject」；resolveSubprocess 只用 ctx.get 动态查询，不碰属性访问。
   assert.match(host, /ctx\.get\('subprocess'\)/)
 })
+
+test('git 分支显示与提交提醒总开关：配置字段、设置页开关与指示器分支隐藏', () => {
+  // team-config：两个 volatile 字段（默认开启）+ 读取方法。
+  assert.match(config, /gitBranchDisplay: z\.boolean\(\)\.default\(true\)\.volatile\(\)/)
+  assert.match(config, /commitReminderEnabled: z\.boolean\(\)\.default\(true\)\.volatile\(\)/)
+  assert.match(config, /gitBranchDisplay\(\)/)
+  assert.match(config, /commitReminderEnabled\(\)/)
+  // client 设置页「提交身份（git）」栏：两个开关。
+  assert.match(client, /save\('gitBranchDisplay', event\.target\.checked\)/)
+  assert.match(client, /save\('commitReminderEnabled', event\.target\.checked\)/)
+  // GitStatusSeat：分支显示受 gitBranchDisplay 控制，关闭时只渲染提交提醒部分。
+  assert.match(client, /const gitBranchDisplay = value\.gitBranchDisplay !== false/)
+  assert.match(client, /if \(!gitBranchDisplay\)/)
+  // 文案键在 zh + en 两套词典都声明。
+  for (const key of ['gitBranchDisplay', 'gitBranchDisplayHint', 'commitReminderEnabled', 'commitReminderEnabledHint']) {
+    assert.ok(client.split(`${key}:`).length - 1 >= 2, `文案键 ${key} 应在两套词典各出现一次`)
+  }
+})

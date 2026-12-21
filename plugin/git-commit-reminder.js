@@ -190,7 +190,9 @@ function createExecFileGitRunner() {
 }
 
 /**
- * 读取两个提交提醒开关。
+ * 读取提交提醒开关（总开关 commitReminderEnabled + 两个时机开关）。
+ *
+ * 总开关关闭时两个时机都返回 false（REMINDER_TEXT 一律不注入）。
  * @param {object} ctx - 插件 context。
  * @returns {{ turnStart: boolean, firstWrite: boolean } | null} 开关快照；meowTeam 服务缺失时 null。
  */
@@ -198,9 +200,11 @@ function readCommitReminderFlags(ctx) {
   const get = typeof ctx.get === 'function' ? ctx.get : () => undefined
   const service = get('meowTeam')
   if (service === undefined) return null
+  // 总开关关闭时两个时机都视为关闭：REMINDER_TEXT 一律不注入。
+  const enabled = typeof service.commitReminderEnabled === 'function' && service.commitReminderEnabled() === true
   return {
-    turnStart: typeof service.commitReminderTurnStart === 'function' && service.commitReminderTurnStart() === true,
-    firstWrite: typeof service.commitReminderFirstWrite === 'function' && service.commitReminderFirstWrite() === true,
+    turnStart: enabled && typeof service.commitReminderTurnStart === 'function' && service.commitReminderTurnStart() === true,
+    firstWrite: enabled && typeof service.commitReminderFirstWrite === 'function' && service.commitReminderFirstWrite() === true,
   }
 }
 

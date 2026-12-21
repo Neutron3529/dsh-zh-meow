@@ -27,12 +27,13 @@ const unusedRunGit = async () => ({ stdout: '', stderr: '', code: 0 })
  * @param {object} [options] 开关与服务可用性，以及 agents.get 返回的 agent。
  * @returns {object} mock ctx。
  */
-function mockCtx({ turnStart = true, firstWrite = true, cwd = '/work/proj', hasTeam = true, hasWorkspace = true, agent = null } = {}) {
+function mockCtx({ turnStart = true, firstWrite = true, reminderEnabled = true, cwd = '/work/proj', hasTeam = true, hasWorkspace = true, agent = null } = {}) {
   return {
     logger: { warn() {} },
     get(name) {
       if (name === 'meowTeam') {
         return hasTeam ? {
+          commitReminderEnabled: () => reminderEnabled,
           commitReminderTurnStart: () => turnStart,
           commitReminderFirstWrite: () => firstWrite,
         } : undefined
@@ -111,6 +112,12 @@ test('轮次开始时：开关关闭不提醒', async () => {
   assert.equal(injected.length, 0)
 })
 
+test('轮次开始时：总开关关闭不提醒', async () => {
+  const { agent, injected } = mockAgent()
+  await maybeRemindAtTurnStart(mockCtx({ agent, reminderEnabled: false }), mockSession(), new Map(), unusedRunGit, mockCreateNotice, { detect: dirty })
+  assert.equal(injected.length, 0)
+})
+
 test('轮次开始时：无仓库不提醒也不记标记', async () => {
   const { agent, injected } = mockAgent()
   const reminded = new Map()
@@ -154,7 +161,7 @@ test('轮次开始时：agents 服务缺失静默跳过', async () => {
   const ctx = {
     logger: { warn() {} },
     get: (name) => (name === 'meowTeam'
-      ? { commitReminderTurnStart: () => true, commitReminderFirstWrite: () => true }
+      ? { commitReminderEnabled: () => true, commitReminderTurnStart: () => true, commitReminderFirstWrite: () => true }
       : name === 'workingDirectory' ? { get: () => '/work/proj' } : undefined),
   }
   await maybeRemindAtTurnStart(ctx, mockSession(), new Map(), unusedRunGit, mockCreateNotice, { detect: dirty })
@@ -172,6 +179,12 @@ test('首次写入后：非 mutating 工具不提醒', async () => {
 test('首次写入后：mutating 工具但开关关闭不提醒', async () => {
   const { exec, injected } = mockExec()
   await maybeRemindAfterWrite(mockCtx({ firstWrite: false }), exec, new Map(), unusedRunGit, mockCreateNotice, { detect: dirty })
+  assert.equal(injected.length, 0)
+})
+
+test('首次写入后：总开关关闭不提醒', async () => {
+  const { exec, injected } = mockExec()
+  await maybeRemindAfterWrite(mockCtx({ reminderEnabled: false }), exec, new Map(), unusedRunGit, mockCreateNotice, { detect: dirty })
   assert.equal(injected.length, 0)
 })
 

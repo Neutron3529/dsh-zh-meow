@@ -28,6 +28,10 @@
  *     `dsh.meow`。组装提示词时用当前会话的 route 与思考强度填充，拼成
  *     `user.name` 与 `user.email` 并写成 `meow:git-identity` 段落；三个模板全空表示
  *     不给模型任何 git 提交身份提示。见 `./git-identity.js`。
+ *   - `gitBranchDisplay` 控制输入框 git 指示器是否显示 `git: <branch>` 分支，默认开启；
+ *     关闭则隐藏分支显示（提交提醒 checkbox 保留）。
+ *   - `commitReminderEnabled` 是提交提醒的总开关，默认开启；关闭后 REMINDER_TEXT
+ *     一律不注入（无论两个时机开关）。
  *   - `commitReminderTurnStart` / `commitReminderFirstWrite` 控制输入框 git 指示器的
  *     两个「提交提醒」开关，默认都开启：前者在每轮对话开始时、后者在模型首次
  *     write/bash 改动工作区后，若工作区还有未提交修改，向模型注入一次性提交提醒
@@ -146,6 +150,8 @@ export const Config = z.object({
   gitUserName: z.string().default(DEFAULT_GIT_IDENTITY.userName).volatile(),
   gitEmailLocal: z.string().default(DEFAULT_GIT_IDENTITY.emailLocal).volatile(),
   gitEmailDomain: z.string().default(DEFAULT_GIT_IDENTITY.emailDomain).volatile(),
+  gitBranchDisplay: z.boolean().default(true).volatile(),
+  commitReminderEnabled: z.boolean().default(true).volatile(),
   commitReminderTurnStart: z.boolean().default(true).volatile(),
   commitReminderFirstWrite: z.boolean().default(true).volatile(),
   blockingEnabled: z.boolean().default(false).volatile(),
@@ -266,6 +272,29 @@ export default class MeowTeamConfig extends Service {
       emailLocal: read(this.config.gitEmailLocal.get(), DEFAULT_GIT_IDENTITY.emailLocal),
       emailDomain: read(this.config.gitEmailDomain.get(), DEFAULT_GIT_IDENTITY.emailDomain),
     }
+  }
+
+  /**
+   * 「显示 git 分支」开关（输入框 git 指示器的分支显示）。
+   *
+   * 默认开启：输入框指示器显示 `git: <branch>`；关闭则隐藏分支显示
+   * （提交提醒 checkbox 保留）。缺字段或非 false 视为启用。
+   * @returns {boolean} true 表示显示分支。
+   */
+  gitBranchDisplay() {
+    return this.config.gitBranchDisplay.get() !== false
+  }
+
+  /**
+   * 「注入提交提醒」总开关。
+   *
+   * 默认开启：REMINDER_TEXT 提交提醒按两个时机开关（commitReminderTurnStart /
+   * commitReminderFirstWrite）注入；关闭则一律不注入（无论时机开关）。
+   * 缺字段或非 false 视为启用。
+   * @returns {boolean} true 表示允许注入提交提醒。
+   */
+  commitReminderEnabled() {
+    return this.config.commitReminderEnabled.get() !== false
   }
 
   /**

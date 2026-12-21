@@ -148,6 +148,10 @@ window.__ModuleLoader__.load({
         reminderTurnStart: '轮次开始时',
         reminderFirstWrite: '首次写入后',
         gitSeatHint: '显示当前工作区的 git 分支或仓库状态。勾选后，对应时机检测到工作区有未提交修改时，会提醒模型先提交再继续（同一批修改只提醒一次）。轮次开始时：每轮对话开始；首次写入后：模型 write/bash 改动工作区后。',
+        gitBranchDisplay: '显示 git 分支',
+        gitBranchDisplayHint: '关闭后输入框 git 指示器不再显示当前分支（提交提醒开关保留）。',
+        commitReminderEnabled: '注入提交提醒',
+        commitReminderEnabledHint: '提交提醒总开关：关闭后「轮次开始时」「首次写入后」两个时机都不再向模型注入提交提醒。',
         sound: '交互声音提醒',
         blockingSound: '阻塞音提醒（需要用户交互时）',
         completionSound: '完成音提醒（主会话结束时）',
@@ -256,6 +260,10 @@ window.__ModuleLoader__.load({
         reminderTurnStart: 'At turn start',
         reminderFirstWrite: 'After first write',
         gitSeatHint: 'Shows the current workspace git branch or repository status. When checked, at the corresponding moment the model is reminded to commit uncommitted changes before continuing (once per batch). At turn start: the beginning of each turn; after first write: after the model uses write/bash.',
+        gitBranchDisplay: 'Show git branch',
+        gitBranchDisplayHint: 'When off, the input git indicator hides the current branch (the commit reminder toggles stay).',
+        commitReminderEnabled: 'Inject commit reminder',
+        commitReminderEnabledHint: 'Master switch for commit reminders: when off, neither "at turn start" nor "after first write" injects a reminder into the model.',
         sound: 'Interaction sound alerts',
         blockingSound: 'Blocking alert (when the user is needed)',
         completionSound: 'Completion alert (when the main session ends)',
@@ -403,6 +411,9 @@ window.__ModuleLoader__.load({
       const gitUserName = gitTemplate('gitUserName', 'userName')
       const gitEmailLocal = gitTemplate('gitEmailLocal', 'emailLocal')
       const gitEmailDomain = gitTemplate('gitEmailDomain', 'emailDomain')
+      // git 分支显示与提交提醒总开关：老配置缺字段时按开启渲染。
+      const gitBranchDisplay = snapshot.value.gitBranchDisplay !== false
+      const commitReminderEnabled = snapshot.value.commitReminderEnabled !== false
       // 喵切配置：老配置里没有字段时显示默认值，与宿主侧回落值一致。
       // 总开关默认关闭：只有显式 true 才算开启。
       // 停用哨兵：ratio / limit 为 -1 表示这一项不参与计算（设置页里留空
@@ -761,6 +772,26 @@ window.__ModuleLoader__.load({
               onBlur: (event) => { save('gitEmailDomain', event.target.value) },
             }),
           ),
+          h('div', { style: rowStyle },
+            h('input', {
+              type: 'checkbox',
+              checked: gitBranchDisplay,
+              disabled: !writable,
+              onChange: (event) => { save('gitBranchDisplay', event.target.checked) },
+            }),
+            h('span', { style: labelStyle }, t('gitBranchDisplay')),
+          ),
+          h('div', { style: hintStyle }, t('gitBranchDisplayHint')),
+          h('div', { style: rowStyle },
+            h('input', {
+              type: 'checkbox',
+              checked: commitReminderEnabled,
+              disabled: !writable,
+              onChange: (event) => { save('commitReminderEnabled', event.target.checked) },
+            }),
+            h('span', { style: labelStyle }, t('commitReminderEnabled')),
+          ),
+          h('div', { style: hintStyle }, t('commitReminderEnabledHint')),
           h('div', { style: hintStyle }, t('gitIdentityHint')),
         ),
 
@@ -2481,6 +2512,9 @@ const COMPLETION_ACCOMP = [
      * checkbox（默认都启用）：
      *   - 「轮次开始时」：每轮对话开始时检测工作区，有未提交修改就提醒模型先提交；
      *   - 「首次写入后」：模型 write/bash 改动工作区后检测，有未提交修改就提醒提交。
+     * 分支显示受设置页「显示 git 分支」（gitBranchDisplay）控制：关闭时不显示分支
+     * （含占位），只保留提交提醒 checkbox。提醒注入另受设置页「注入提交提醒」总开关
+     * （commitReminderEnabled）控制，那部分在宿主侧生效。
      * git 状态经宿主 meow-git-status 命令拉取，但压到会话生命周期内只查一次：
      * 命中 gitStateCache 不再调命令，组件卸载重挂载也不重查（不做定时 / 聚焦刷新）；
      * 页面刷新会丢缓存再查一次。分支名在会话期间一般不变。
@@ -2497,10 +2531,11 @@ const COMPLETION_ACCOMP = [
       const queryRef = React.useRef(null)
       queryRef.current = typeof props.queryGitStatus === 'function' ? props.queryGitStatus : null
 
-      // 两个开关默认开启：缺字段或值非 false 都视为启用。
+      // 两个时机开关与分支显示默认开启：缺字段或值非 false 都视为启用。
       const value = snapshot.value !== undefined && snapshot.value !== null ? snapshot.value : {}
       const turnStart = value.commitReminderTurnStart !== false
       const firstWrite = value.commitReminderFirstWrite !== false
+      const gitBranchDisplay = value.gitBranchDisplay !== false
 
       // 查询频率压到最低：会话生命周期内只查一次——命中 gitStateCache 直接用，
       // 组件卸载重挂载不重查；sessionId 变化时查新会话。不做定时 / 聚焦刷新。
@@ -2546,7 +2581,16 @@ const COMPLETION_ACCOMP = [
         h('span', null, t(labelKey)),
       )
 
-      // 查询未就绪 / 无会话：占位。
+      // gitBranchDisplay 关闭：不显示分支（含查询未就绪的占位），只渲染提交提醒部分。
+      if (!gitBranchDisplay) {
+        return h('span', { style: gitSeatStyle, title: t('gitSeatHint') },
+          h('span', null, t('commitReminderLabel')),
+          checkbox('commitReminderTurnStart', turnStart, 'reminderTurnStart'),
+          checkbox('commitReminderFirstWrite', firstWrite, 'reminderFirstWrite'),
+        )
+      }
+
+      // gitBranchDisplay 开启：查询未就绪 / 无会话显示占位。
       if (gitState === null) {
         return h('span', { style: gitSeatStyle, title: t('gitSeatHint') }, 'git: …')
       }
