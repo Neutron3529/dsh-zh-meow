@@ -139,27 +139,3 @@ export function normalizeGitState(raw) {
   const dirty = value.dirty === true
   return { kind, branch, dirty }
 }
-
-/**
- * 指示器要不要渲染 checkbox。
- *
- * 只有「有仓库」才有 checkbox；无仓库时整个开关不出现。
- * @param {{ kind?: unknown }} state - git 状态快照。
- * @returns {boolean} true 表示渲染 checkbox。
- */
-export function hasGitCheckbox(state) {
-  return normalizeGitState(state).kind === 'repo'
-}
-
-/**
- * checkbox 当前是否可交互。
- *
- * 主人确认的映射：工作区脏（有未提交修改）时置灰，干净时可交互。无仓库没有
- * checkbox，一律视为不可交互。
- * @param {{ kind?: unknown, dirty?: unknown }} state - git 状态快照。
- * @returns {boolean} true 表示 checkbox 可点击。
- */
-export function isGitCheckboxEnabled(state) {
-  const normalized = normalizeGitState(state)
-  return normalized.kind === 'repo' && normalized.dirty === false
-}

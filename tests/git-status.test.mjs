@@ -13,8 +13,6 @@ import {
   GIT_BRANCH_PLACEHOLDER,
   detectGitState,
   findRepoRoot,
-  hasGitCheckbox,
-  isGitCheckboxEnabled,
   normalizeGitState,
 } from '../plugin/git-status.js'
 
@@ -137,19 +135,6 @@ test('normalizeGitState：补齐残缺输入', () => {
   assert.deepEqual(normalizeGitState({ kind: 'repo', branch: '  main \n' }), { kind: 'repo', branch: 'main', dirty: false })
   assert.deepEqual(normalizeGitState({ kind: 'weird', dirty: 'yes' }), { kind: 'no-repo', branch: '', dirty: false })
   assert.deepEqual(normalizeGitState({ kind: 'repo', dirty: true }), { kind: 'repo', branch: '', dirty: true })
-})
-
-test('hasGitCheckbox：只有 repo 才有 checkbox', () => {
-  assert.equal(hasGitCheckbox({ kind: 'repo', dirty: false }), true)
-  assert.equal(hasGitCheckbox({ kind: 'repo', dirty: true }), true)
-  assert.equal(hasGitCheckbox({ kind: 'no-repo' }), false)
-  assert.equal(hasGitCheckbox(undefined), false)
-})
-
-test('isGitCheckboxEnabled：脏置灰、干净可交互、无仓库不可交互', () => {
-  assert.equal(isGitCheckboxEnabled({ kind: 'repo', dirty: false }), true)
-  assert.equal(isGitCheckboxEnabled({ kind: 'repo', dirty: true }), false)
-  assert.equal(isGitCheckboxEnabled({ kind: 'no-repo', dirty: false }), false)
 })
 
 test('默认常量存在且合理', () => {

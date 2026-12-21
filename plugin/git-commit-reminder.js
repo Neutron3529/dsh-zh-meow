@@ -1,23 +1,28 @@
 /**
- * 延后提交提醒：write/bash 类工具让工作区出现未提交修改时，提醒模型提交一次 git。
+ * 轮次开始前提交提醒：用户开始新对话轮次时，若工作区还有未提交修改，提醒模型先提交。
  *
- * 触发链路（主人确认的「单次工具调用级别」）：
- *   1. 监听 `tools/post-execute`（工具执行完成的 waterfall）；
- *   2. 工具名命中 {@link MUTATING_TOOLS}（文件写入 + 命令执行）才继续；
+ * 触发链路（主人确认的「轮次开始级别」）：
+ *   1. 监听 session 事件流的 `turn/start`（agent-loop 每轮开始时 append）；
+ *   2. 用 `ctx.agents.get(session.id)` 换回该会话的 agent；
  *   3. 「提醒模型提交」开关（`meowTeam.autoCommitReminder()`）勾选才继续；
  *   4. 用 `git status --porcelain` 检测工作区：脏且本会话未提醒过 →
  *      `agent.inject(createUserMessage(...))` 注入一次性提醒，并记「已提醒」；
- *   5. 工作区干净时清除「已提醒」标记，使下一个脏周期可以再次提醒。
+ *   5. 工作区干净时清除「已提醒」标记，使下一个未提交周期可以再次提醒。
  *
  * 设计要点：
- *   - 旁路检测：`maybeRemind` 异步 fire-and-forget，监听器立即 `next()`，
- *     git 检测（可能慢）绝不阻塞工具 pipeline；提醒晚一两个工具调用无妨。
+ *   - 触发频率低：只在轮次开始时检测一次，不再监听每次工具调用，git status
+ *     的调用频率因此大幅下降（也避免了指示器侧的查询风暴）。
+ *   - 时序：`turn/start` 在 agent 准备第一个 step（pre-step claim batch）之前触发，
+ *     `agent.inject` 为下一个 pre-step 排队 context，提醒有机会进入模型当前轮次的
+ *     请求；git 检测耗时可能让它落到本轮稍后的 step，对「先提交再干活」无妨。
  *   - 无仓库 / git 不可用 / 检测失败一律静默降级，绝不向模型注入提交提示，
- *     也不抛错阻塞工具执行（见 `./git-status.js` 的降级约定）。
+ *     也不抛错（见 `./git-status.js` 的降级约定）。
  *   - 「已提醒」标记按会话存活于内存；会话销毁时由 `session/disposed` 清理。
+ *   - 子代理（spawn/fork 派生）不提醒：它们是临时工作单元，产物交付给 caller
+ *     （对齐官方 workspace-changes 的 eligible 排除）。
  *
- * 挂载：顶层条目（与 `meow-team-config` 并列），全局接收 `tools/post-execute`，
- * 用 `exec.agent` 定位具体会话；是否真正提醒由 checkbox 与工具名单决定。
+ * 挂载：顶层条目（与 `meow-team-config` 并列），全局接收 `session/event`，
+ * 用 `ctx.agents.get` 定位具体会话的 agent；是否真正提醒由 checkbox 决定。
  *
  * @module zh-meow/git-commit-reminder
  */
@@ -25,24 +30,10 @@
 import { execFile } from 'node:child_process'
 import { DEFAULT_GIT_TIMEOUT_MS, detectGitState, normalizeGitState } from './git-status.js'
 
-/**
- * 会改工作区的工具集合：文件写入类 + 命令执行类。
- *
- * 只有这些工具落定后才值得检测工作区；只读工具（read / read_image / 搜索）
- * 不改工作区，跳过以省掉一次 git 调用。
- */
-export const MUTATING_TOOLS = new Set([
-  'write',
-  'edit',
-  'str_replace_editor',
-  'apply_patch',
-  'bash',
-])
-
-/** 注入给模型的提醒文案。 */
+/** 注入给模型的提醒文案：轮次开始前提醒先提交未完成的修改。 */
 export const REMINDER_TEXT = [
-  '工作区出现了新的未提交修改喵✨',
-  '在本轮结束时，要记得用 git 把它们提交喵🐾',
+  '工作区还有没提交的修改喵✨',
+  '在开始新的一轮之前，要先用 git 把它们提交掉喵🐾',
   '提交身份遵循系统提示里「提交时的 git 身份」段落的约定喵🎀',
 ].join('')
 
@@ -98,12 +89,12 @@ function readReminderContext(ctx, session) {
 }
 
 /**
- * 一次「write/bash 后是否提醒」的完整判定与执行。
+ * 一次「轮次开始时是否提醒」的完整判定与执行。
  *
- * 竞态防护：注入前对 `reminded` 做双重检查——异步检测期间可能有并发的同会话
- * 工具调用已经把标记置上，此时本次直接退出，避免同一脏周期提醒两次。
- * @param {object} ctx - 插件 context。
- * @param {object} exec - `tools/post-execute` 的执行对象（带 `name` 与 `agent`）。
+ * 竞态防护：注入前对 `reminded` 做双重检查——异步检测期间可能有同会话的另一次
+ * 轮次开始已经把标记置上，此时本次直接退出，避免同一未提交周期提醒两次。
+ * @param {object} ctx - 插件 context（读 `agents` / `meowTeam` / `workingDirectory`）。
+ * @param {object} session - `turn/start` 事件携带的会话。
  * @param {Map<string, true>} reminded - 会话级「已提醒」标记。
  * @param {(args: readonly string[]) => Promise<{ stdout: string, stderr: string, code: number }>} runGit
  * @param {(text: string) => object} createNotice - 把提醒文案包成用户消息。由 apply 注入
@@ -114,22 +105,20 @@ function readReminderContext(ctx, session) {
  *   探测器；默认 `detectGitState`。单测注入 mock 直接给定状态，免去真实文件系统与 git。
  * @returns {Promise<void>}
  */
-export async function maybeRemind(ctx, exec, reminded, runGit, createNotice, options = {}) {
-  const toolName = exec?.name
-  if (typeof toolName !== 'string' || !MUTATING_TOOLS.has(toolName)) return
-
-  const agent = exec.agent
-  if (agent === undefined || typeof agent.inject !== 'function') return
-  const session = agent.session
+export async function maybeRemindAtTurnStart(ctx, session, reminded, runGit, createNotice, options = {}) {
   if (session === undefined || session.id === undefined) return
-  // 只提醒顶层会话：子代理（spawn/fork 派生）是临时工作单元，产物交付给 caller，
-  // 不该被提醒提交（对齐官方 workspace-changes 的 eligible 排除）。
+  // 只提醒顶层会话：子代理是临时工作单元，产物交付给 caller，不该被提醒提交。
   const header = session.header
   if (header !== null && typeof header === 'object'
     && (header.origin === 'subagent'
       || (typeof header.delegationDepth === 'number' && header.delegationDepth > 0))) {
     return
   }
+
+  // turn/start 是 session 级事件，注入提醒需要 agent：agents 服务以 SessionId 为键。
+  const agents = typeof ctx.get === 'function' ? ctx.get('agents') : undefined
+  const agent = typeof agents?.get === 'function' ? agents.get(session.id) : undefined
+  if (agent === undefined || typeof agent.inject !== 'function') return
 
   const reminder = readReminderContext(ctx, session)
   if (reminder === null) return
@@ -147,12 +136,12 @@ export async function maybeRemind(ctx, exec, reminded, runGit, createNotice, opt
     try {
       agent.inject(createNotice(REMINDER_TEXT))
     } catch (error) {
-      // 注入失败（agent 已销毁等）：撤回标记，让下一个工具调用还能再试。
+      // 注入失败（agent 已销毁等）：撤回标记，让下一个轮次开始还能再试。
       reminded.delete(sessionId)
       ctx.logger?.warn?.('zh-meow: git commit reminder could not be injected', error)
     }
   } else {
-    // 工作区干净（例如刚用 bash 提交过）：清除标记，下个脏周期可再提醒。
+    // 工作区干净（上一轮的修改已提交）：清除标记，下个未提交周期可再提醒。
     reminded.delete(sessionId)
   }
 }
@@ -174,12 +163,12 @@ export async function apply(ctx) {
   const reminded = new Map()
   const runGit = createGitRunner(ctx.logger)
 
-  // 旁路监听：异步检测不阻塞 waterfall；监听器立即透传 decision。
-  ctx.on('tools/post-execute', (exec, result, next) => {
-    void maybeRemind(ctx, exec, reminded, runGit, createNotice).catch((error) => {
+  // 轮次开始触发：异步检测 fire-and-forget，不阻塞 session 事件分发。
+  ctx.on('session/event', (session, event) => {
+    if (event === null || typeof event !== 'object' || event.type !== 'turn/start') return
+    void maybeRemindAtTurnStart(ctx, session, reminded, runGit, createNotice).catch((error) => {
       ctx.logger?.warn?.('zh-meow: git commit reminder check failed', error)
     })
-    return next()
   })
 
   // 会话销毁时清理标记，避免内存泄漏与跨会话串味。
@@ -189,7 +178,7 @@ export async function apply(ctx) {
     }
   })
 
-  // git 状态查询命令：输入框 git 指示器（浏览器半侧）用它拉取三态。
+  // git 状态查询命令：输入框 git 指示器（浏览器半侧）用它拉取分支 / 有无仓库。
   //
   // 为什么走命令而不是 Remote 事件 / session 事件：DSH 的 client↔host 动态数据
   // 通道是受限的——Remote 事件只能转发 `API_REMOTE_FORWARDED_EVENTS` 白名单里的

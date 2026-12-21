@@ -28,9 +28,9 @@
  *     `dsh.meow`。组装提示词时用当前会话的 route 与思考强度填充，拼成
  *     `user.name` 与 `user.email` 并写成 `meow:git-identity` 段落；三个模板全空表示
  *     不给模型任何 git 提交身份提示。见 `./git-identity.js`。
- *   - `autoCommitReminder` 控制输入框 git 指示器的「提醒模型提交」开关：默认开启。
- *     勾选后，工作区干净时 checkbox 可交互；模型跑 write/bash 类工具使工作区出现
- *     未提交修改时，向模型注入一次性提交提醒（同一脏周期只提醒一次）。
+ *   - `autoCommitReminder` 控制输入框 git 指示器的「提醒模型在轮次开始前提交」开关：默认开启。
+ *     勾选后，每轮对话开始时若工作区还有未提交修改，向模型注入一次性提交提醒
+ *     （同一未提交周期只提醒一次，提交后重置）。
  *     见 `./git-status.js` 与 `./git-commit-reminder.js`。
  *   - `blockingEnabled` / `completionEnabled` 分别控制「阻塞音」（AI 调用需要用户
  *     交互的工具：ask_user_question、exit_plan_mode、审批）与「完成音」（主会话

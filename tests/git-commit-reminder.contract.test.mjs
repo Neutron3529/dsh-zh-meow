@@ -40,19 +40,15 @@ test('team-config 声明 autoCommitReminder（volatile，默认开启）并提�
   assert.match(config, /autoCommitReminder\(\) \{\n\s+return this\.config\.autoCommitReminder\.get\(\) === true\n\s+\}/)
 })
 
-test('Host 插件注册 meow-git-status 命令、监听 tools/post-execute 与 session/disposed', () => {
+test('Host 插件注册 meow-git-status 命令、监听 session/event 轮次开始与 session/disposed', () => {
   assert.match(host, /name: 'meow-git-status'/)
-  assert.match(host, /ctx\.on\('tools\/post-execute'/)
+  assert.match(host, /ctx\.on\('session\/event'/)
+  assert.match(host, /event\.type !== 'turn\/start'/)
   assert.match(host, /ctx\.on\('session\/disposed'/)
   assert.match(host, /ctx\.inject\(\['commands'\]/)
-  // 提醒文案走 agent.inject 的一次性用户消息。
+  // 轮次开始触发判定；提醒文案走 agent.inject 的一次性用户消息。
+  assert.match(host, /maybeRemindAtTurnStart/)
   assert.match(host, /agent\.inject\(createNotice\(REMINDER_TEXT\)\)/)
-})
-
-test('MUTATING_TOOLS 覆盖文件写入与命令执行工具，不含只读工具', () => {
-  for (const name of ['write', 'edit', 'str_replace_editor', 'apply_patch', 'bash']) {
-    assert.ok(host.includes(`'${name}'`), `host 应包含工具 ${name}`)
-  }
 })
 
 test('client bundle 注册 conversation.input.left 并经命令拉取 git 状态', () => {
@@ -64,17 +60,19 @@ test('client bundle 注册 conversation.input.left 并经命令拉取 git 状态
   assert.match(client, /save\('autoCommitReminder', event\.target\.checked\)/)
 })
 
-test('client 三态文案键齐全（zh + en 两套词典都声明）', () => {
-  for (const key of ['gitNoRepo', 'gitUncommitted', 'gitRemindCommit', 'gitSeatHint']) {
+test('client git 指示器文案键齐全（zh + en 两套词典都声明）', () => {
+  for (const key of ['gitNoRepo', 'gitRemindBeforeTurn', 'gitSeatHint']) {
     const occurrences = client.split(`${key}:`).length - 1
     assert.ok(occurrences >= 2, `文案键 ${key} 应在 zh 与 en 两套词典里各出现一次`)
   }
+  // 脏状态相关文案与置灰逻辑已随「轮次开始前提交」重构删除。
+  assert.ok(!client.includes('gitUncommitted'), 'gitUncommitted 应已删除')
+  assert.ok(!client.includes('gitRemindCommit'), 'gitRemindCommit 应已删除')
+  assert.ok(!client.includes('disabled: dirty'), 'checkbox 不应再随脏状态置灰')
 })
 
-test('git-status 纯逻辑导出状态检测与三态映射辅助', () => {
+test('git-status 纯逻辑导出状态检测辅助', () => {
   assert.match(gitStatus, /export async function detectGitState/)
   assert.match(gitStatus, /export function findRepoRoot/)
   assert.match(gitStatus, /export function normalizeGitState/)
-  assert.match(gitStatus, /export function hasGitCheckbox/)
-  assert.match(gitStatus, /export function isGitCheckboxEnabled/)
 })

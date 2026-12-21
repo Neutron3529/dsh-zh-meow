@@ -145,9 +145,8 @@ window.__ModuleLoader__.load({
         gitIdentityHint: '模型执行 git commit 时用这个身份；主人当场指定了 git 用户就按主人说的。三段都可以写占位符 ${提供商} / ${模型名} / ${思考强度}（也认 ${provider} / ${model} / ${effort}），每次组装按当前模型与思考强度填充。三段全留空 = 不给模型任何 git 提交身份提示。',
         gitSeat: 'git 状态',
         gitNoRepo: '无仓库',
-        gitUncommitted: '有未提交的修改',
-        gitRemindCommit: '提醒模型提交修改',
-        gitSeatHint: '勾选后，模型用 write/bash 让工作区出现未提交修改时，会提醒它提交一次 git（同一批修改只提醒一次）。工作区干净时才能勾选，已有未提交修改时置灰。',
+        gitRemindBeforeTurn: '提醒模型在轮次开始前提交',
+        gitSeatHint: '勾选后，每轮对话开始时若工作区还有未提交修改，会提醒模型先提交再开始新任务（同一批修改只提醒一次）。',
         sound: '交互声音提醒',
         blockingSound: '阻塞音提醒（需要用户交互时）',
         completionSound: '完成音提醒（主会话结束时）',
@@ -253,9 +252,8 @@ window.__ModuleLoader__.load({
         gitIdentityHint: 'The identity the model uses for git commit; an explicit git user from the user wins. All three fields accept ${提供商} / ${模型名} / ${思考强度} (also ${provider} / ${model} / ${effort}), filled with the current model and reasoning effort at assembly time. Leave all three empty = no git commit identity guidance at all.',
         gitSeat: 'Git status',
         gitNoRepo: 'No repository',
-        gitUncommitted: 'Uncommitted changes',
-        gitRemindCommit: 'Remind the model to commit',
-        gitSeatHint: 'When checked, after the model uses write/bash and the workspace gains uncommitted changes, it is reminded once to commit git (once per batch of changes). Checkable only when the workspace is clean; greyed out while changes are uncommitted.',
+        gitRemindBeforeTurn: 'Remind the model to commit before a new turn',
+        gitSeatHint: 'When checked, at the start of each turn the model is reminded to commit any uncommitted changes before beginning new work (once per batch of changes).',
         sound: 'Interaction sound alerts',
         blockingSound: 'Blocking alert (when the user is needed)',
         completionSound: 'Completion alert (when the main session ends)',
@@ -2538,17 +2536,15 @@ const COMPLETION_ACCOMP = [
       const branch = typeof gitState.branch === 'string' && gitState.branch.length > 0
         ? gitState.branch
         : '(no branch)'
-      const dirty = gitState.dirty === true
-      const statusText = dirty ? t('gitUncommitted') : t('gitRemindCommit')
-
+      // 删除脏状态后：有仓库就显示分支 + 一个常驻 checkbox「提醒模型在轮次开始前提交」，
+      // 不再随 dirty 置灰——提醒与否只由 checkbox 勾选态决定。
       return h('span', { style: gitSeatStyle, title: t('gitSeatHint') },
-        h('span', null, `git: ${branch} ${statusText}`),
+        h('span', null, `git: ${branch}`),
         h('input', {
           type: 'checkbox',
           style: gitCheckboxStyle,
           checked: autoCommitReminder,
-          disabled: dirty,
-          'aria-label': t('gitRemindCommit'),
+          'aria-label': t('gitRemindBeforeTurn'),
           onChange: (event) => { save('autoCommitReminder', event.target.checked) },
         }),
       )
