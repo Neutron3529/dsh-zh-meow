@@ -1,8 +1,8 @@
 /**
- * 延后提交提醒 + 输入框 git 指示器的契约静态断言。
+ * 提交提醒（轮次开始时 / 首次写入后）+ 输入框开关面板的契约静态断言。
  *
  * 依赖 DSH 运行时的 Host 插件与手写客户端 bundle 无法在纯 Node 里真正加载，
- * 这里锁定包导出、顶层挂载、配置字段、命令名、工具名单、客户端槽位与文案键，
+ * 这里锁定包导出、顶层挂载、配置字段、两个提醒时机、工具名单、客户端槽位与文案键，
  * 防止后续重构悄悄破坏约定（同 `tot-plugin.test.mjs` 的策略）。
  */
 
@@ -35,40 +35,53 @@ test('cordis.patch.yml 顶层挂载 git-commit-reminder 行', () => {
   assert.ok(reminderAt < firstPresetAt, 'git-commit-reminder 顶层行必须放在 preset 之前')
 })
 
-test('team-config 声明 autoCommitReminder（volatile，默认开启）并提供读取方法', () => {
-  assert.match(config, /autoCommitReminder: z\.boolean\(\)\.default\(true\)\.volatile\(\)/)
-  assert.match(config, /autoCommitReminder\(\) \{\n\s+return this\.config\.autoCommitReminder\.get\(\) === true\n\s+\}/)
+test('team-config 声明两个提交提醒开关（volatile，默认开启）并提供读取方法', () => {
+  assert.match(config, /commitReminderTurnStart: z\.boolean\(\)\.default\(true\)\.volatile\(\)/)
+  assert.match(config, /commitReminderFirstWrite: z\.boolean\(\)\.default\(true\)\.volatile\(\)/)
+  assert.match(config, /commitReminderTurnStart\(\) \{\n\s+return this\.config\.commitReminderTurnStart\.get\(\) === true\n\s+\}/)
+  assert.match(config, /commitReminderFirstWrite\(\) \{\n\s+return this\.config\.commitReminderFirstWrite\.get\(\) === true\n\s+\}/)
 })
 
-test('Host 插件注册 meow-git-status 命令、监听 session/event 轮次开始与 session/disposed', () => {
-  assert.match(host, /name: 'meow-git-status'/)
+test('Host 插件监听轮次开始与首次写入后两个时机，注入一次性提醒', () => {
+  // 轮次开始时：session/event 的 turn/start。
   assert.match(host, /ctx\.on\('session\/event'/)
   assert.match(host, /event\.type !== 'turn\/start'/)
-  assert.match(host, /ctx\.on\('session\/disposed'/)
-  assert.match(host, /ctx\.inject\(\['commands'\]/)
-  // 轮次开始触发判定；提醒文案走 agent.inject 的一次性用户消息。
   assert.match(host, /maybeRemindAtTurnStart/)
+  // 首次写入后：tools/post-execute + 写入类工具名单。
+  assert.match(host, /ctx\.on\('tools\/post-execute'/)
+  assert.match(host, /maybeRemindAfterWrite/)
+  assert.match(host, /ctx\.on\('session\/disposed'/)
+  // 提醒文案走 agent.inject 的一次性用户消息；meow-git-status 命令已删除。
   assert.match(host, /agent\.inject\(createNotice\(REMINDER_TEXT\)\)/)
+  assert.ok(!host.includes('meow-git-status'), 'meow-git-status 命令应已删除')
 })
 
-test('client bundle 注册 conversation.input.left 并经命令拉取 git 状态', () => {
+test('MUTATING_TOOLS 覆盖文件写入与命令执行工具（首次写入后时机用）', () => {
+  for (const name of ['write', 'edit', 'str_replace_editor', 'apply_patch', 'bash']) {
+    assert.ok(host.includes(`'${name}'`), `host 应包含工具 ${name}`)
+  }
+})
+
+test('client bundle 注册 conversation.input.left 提交提醒开关（两个 checkbox）', () => {
   assert.match(client, /ctx\.slots\.inject\('conversation\.input\.left'/)
-  assert.match(client, /id: 'meow-git-status'/)
+  assert.match(client, /id: 'meow-commit-reminder'/)
   assert.match(client, /function GitStatusSeat/)
-  assert.match(client, /remote\.commands\.execute\(sessionId, '\/meow-git-status'/)
-  // checkbox 读写全局 autoCommitReminder。
-  assert.match(client, /save\('autoCommitReminder', event\.target\.checked\)/)
+  // 两个开关读写配置；指示器不再调用 meow-git-status 查询。
+  assert.match(client, /checkbox\('commitReminderTurnStart'/)
+  assert.match(client, /checkbox\('commitReminderFirstWrite'/)
+  assert.match(client, /value\.commitReminderTurnStart !== false/)
+  assert.match(client, /value\.commitReminderFirstWrite !== false/)
+  assert.ok(!client.includes("'/meow-git-status'"), '指示器不应再调用 meow-git-status 命令')
 })
 
-test('client git 指示器文案键齐全（zh + en 两套词典都声明）', () => {
-  for (const key of ['gitNoRepo', 'gitRemindBeforeTurn', 'gitSeatHint']) {
+test('client 提交提醒文案键齐全（zh + en 两套词典都声明）', () => {
+  for (const key of ['commitReminderLabel', 'reminderTurnStart', 'reminderFirstWrite', 'gitSeatHint']) {
     const occurrences = client.split(`${key}:`).length - 1
     assert.ok(occurrences >= 2, `文案键 ${key} 应在 zh 与 en 两套词典里各出现一次`)
   }
-  // 脏状态相关文案与置灰逻辑已随「轮次开始前提交」重构删除。
-  assert.ok(!client.includes('gitUncommitted'), 'gitUncommitted 应已删除')
-  assert.ok(!client.includes('gitRemindCommit'), 'gitRemindCommit 应已删除')
-  assert.ok(!client.includes('disabled: dirty'), 'checkbox 不应再随脏状态置灰')
+  // git 状态文本与单 checkbox 文案已随「两个提交提醒开关」重构删除。
+  assert.ok(!client.includes('gitRemindBeforeTurn'), 'gitRemindBeforeTurn 应已删除')
+  assert.ok(!client.includes('gitNoRepo'), 'gitNoRepo 应已删除')
 })
 
 test('git-status 纯逻辑导出状态检测辅助', () => {

@@ -28,10 +28,10 @@
  *     `dsh.meow`。组装提示词时用当前会话的 route 与思考强度填充，拼成
  *     `user.name` 与 `user.email` 并写成 `meow:git-identity` 段落；三个模板全空表示
  *     不给模型任何 git 提交身份提示。见 `./git-identity.js`。
- *   - `autoCommitReminder` 控制输入框 git 指示器的「提醒模型在轮次开始前提交」开关：默认开启。
- *     勾选后，每轮对话开始时若工作区还有未提交修改，向模型注入一次性提交提醒
- *     （同一未提交周期只提醒一次，提交后重置）。
- *     见 `./git-status.js` 与 `./git-commit-reminder.js`。
+ *   - `commitReminderTurnStart` / `commitReminderFirstWrite` 控制输入框 git 指示器的
+ *     两个「提交提醒」开关，默认都开启：前者在每轮对话开始时、后者在模型首次
+ *     write/bash 改动工作区后，若工作区还有未提交修改，向模型注入一次性提交提醒
+ *     （同一未提交周期只提醒一次，提交后重置）。见 `./git-status.js` 与 `./git-commit-reminder.js`。
  *   - `blockingEnabled` / `completionEnabled` 分别控制「阻塞音」（AI 调用需要用户
  *     交互的工具：ask_user_question、exit_plan_mode、审批）与「完成音」（主会话
  *     结束时）的浏览器播放开关，默认都关闭。子代理结束不提示，只有主会话（lead）
@@ -146,7 +146,8 @@ export const Config = z.object({
   gitUserName: z.string().default(DEFAULT_GIT_IDENTITY.userName).volatile(),
   gitEmailLocal: z.string().default(DEFAULT_GIT_IDENTITY.emailLocal).volatile(),
   gitEmailDomain: z.string().default(DEFAULT_GIT_IDENTITY.emailDomain).volatile(),
-  autoCommitReminder: z.boolean().default(true).volatile(),
+  commitReminderTurnStart: z.boolean().default(true).volatile(),
+  commitReminderFirstWrite: z.boolean().default(true).volatile(),
   blockingEnabled: z.boolean().default(false).volatile(),
   blockingFile: z.string().default('').volatile(),
   blockingVolume: z.number().min(0.1).max(4).default(2).volatile(),
@@ -268,14 +269,25 @@ export default class MeowTeamConfig extends Service {
   }
 
   /**
-   * 「提醒模型提交」开关（输入框 git 指示器的 checkbox）。
+   * 「轮次开始时提交提醒」开关（输入框 git 指示器的 checkbox 之一）。
    *
-   * 默认关闭：只有主人显式勾选，`./git-commit-reminder.js` 才会在 write/bash 后
-   * 检测工作区并提醒模型提交 git。每次读取都取 volatile 引用，设置页保存后即时生效。
-   * @returns {boolean} true 表示已启用提醒。
+   * 默认开启：勾选后 `./git-commit-reminder.js` 在每轮对话开始时检测工作区，
+   * 有未提交修改就提醒模型先提交。每次读取都取 volatile 引用，设置页保存后即时生效。
+   * @returns {boolean} true 表示已启用该时机提醒。
    */
-  autoCommitReminder() {
-    return this.config.autoCommitReminder.get() === true
+  commitReminderTurnStart() {
+    return this.config.commitReminderTurnStart.get() === true
+  }
+
+  /**
+   * 「首次写入后提交提醒」开关（输入框 git 指示器的 checkbox 之一）。
+   *
+   * 默认开启：勾选后 `./git-commit-reminder.js` 在模型 write/bash 改动工作区后
+   * 检测，有未提交修改就提醒模型提交。每次读取都取 volatile 引用，设置页保存后即时生效。
+   * @returns {boolean} true 表示已启用该时机提醒。
+   */
+  commitReminderFirstWrite() {
+    return this.config.commitReminderFirstWrite.get() === true
   }
 
   /** 音量倍数归一化：非法/越界回落到默认 2。 */
