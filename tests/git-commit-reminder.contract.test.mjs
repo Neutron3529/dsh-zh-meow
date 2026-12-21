@@ -50,6 +50,9 @@ test('Host 插件监听轮次开始与首次写入后两个时机，注入一次
   // 首次写入后：tools/post-execute + 写入类工具名单。
   assert.match(host, /ctx\.on\('tools\/post-execute'/)
   assert.match(host, /maybeRemindAfterWrite/)
+  // 同步等检测+inject 完成再放行：inject 是 wakeup=false，异步放行会错过 driver
+  // 的 inbox 检查点、提醒拖到后续工具调用；await 保证第一次写入后下一轮必达。
+  assert.match(host, /await maybeRemindAfterWrite/)
   assert.match(host, /ctx\.on\('session\/disposed'/)
   // 提醒文案走 agent.inject 的一次性用户消息。
   assert.match(host, /agent\.inject\(createNotice\(REMINDER_TEXT\)\)/)

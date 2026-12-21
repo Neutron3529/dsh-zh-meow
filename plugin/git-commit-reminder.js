@@ -331,9 +331,12 @@ export async function apply(ctx) {
     })
   })
 
-  // 首次写入后提醒：旁路监听，异步检测不阻塞 waterfall；监听器立即透传 decision。
-  ctx.on('tools/post-execute', (exec, result, next) => {
-    void maybeRemindAfterWrite(ctx, exec, reminded, runGit, createNotice).catch((error) => {
+  // 首次写入后提醒：同步等检测+inject 完成再放行。inject 是 wakeup=false（不唤醒
+  // driver），异步放行会让提醒消息错过 driver 在工具调用结束时的 inbox 检查点、
+  // 拖到后续工具调用才被模型看到；同步等待保证消息赶上检查点，第一次写入后的
+  // 下一轮模型必达。检测有超时兜底，失败只记日志、绝不阻塞 next()。
+  ctx.on('tools/post-execute', async (exec, result, next) => {
+    await maybeRemindAfterWrite(ctx, exec, reminded, runGit, createNotice).catch((error) => {
       ctx.logger?.warn?.('zh-meow: git commit reminder (first write) check failed', error)
     })
     return next()
