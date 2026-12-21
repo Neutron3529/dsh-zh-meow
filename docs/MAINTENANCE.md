@@ -14,6 +14,7 @@
 | `plugin/live-compact.js` | 喵切压缩引擎 `MeowLiveCompact`：继承宿主 `BasicCompactionEngine`，轮末小切（不调模型、不落盘备份）；接管原版 / 码农 / 管家三个 preset 的 compaction 位 |
 | `plugin/live-compact-core.js` | 喵切的纯逻辑：阈值线归一化与合成、切片规划、摘录卡构建（可测，不 import DSH 包） |
 | `plugin/git-identity.js` | git 提交身份的纯逻辑：占位符渲染、`user.name` / email 前后半拼接、身份值清洗、`meow:git-identity` 段落正文（可测，不 import DSH 包） |
+| `plugin/git-commit-reminder.js` | 提交提醒 Host 插件：轮次开始时 / 首次写入后检测工作区未提交修改并一次性提醒（`git-status.js` 纯逻辑提供仓库根 / 分支 / 判脏）；read-only 策略下两个时机都跳过 |
 | `plugin/delegate.js` | 委派工具 `subagent_coder` / `subagent_verifier` / `subagent_probe`，探针前言 |
 | `plugin/cleanup.js` | 收尾清理工具 `meow_cleanup`：取工作区根、注册工具、渲染结果 |
 | `plugin/cleanup-core.js` | 清理的纯逻辑：路径校验、清单收集、keep、真删（可测，不 import DSH 包） |
@@ -45,7 +46,7 @@
 - 执行器：`ctx.tools.setExecutor(executor)`，每个作用域只允许一个，返回 effect disposer；执行器自带的 `sections`（`tools:ptc-only`、`tools:sdk`）会注册成系统提示词段落，`text` 回调拿到的是本步可见的工具定义。
 - PTC：`@deepseek-ai/dsh-tool-executor-ptc` 导出 `PtcExecutor`、`renderToolsSdk`、`renderToolsSdkPy`；执行器要求部署挂 `ptcRuntime`（`@deepseek-ai/dsh-ptc-runtime-node`，base bundle 默认挂）。`run_code` 的 `description` 是 getter：flavor 文案 + `runtime.executionInstructions` + 目录句 + 提权指引，所以译文只能做整句替换（`data/ptc.json`），不能用静态字段。
 - 模式开关：`meow-team-config` 的 `ptc` 是 volatile 字段，`plugin/index.js` 每次组装都通过 `ctx.get('meowTeam')?.ptcMode()` 重新解析；缺 PTC 包或 runtime 时退回原生模式。
-- git 身份：`meowTeam?.gitIdentity()` 返回 `{ userName, emailLocal, emailDomain }` 三个原始模板（旧格式字符串会回落默认值）；`system-prompt/assemble` 的 `context.modelSelection` 提供本步的 `provider` / `model` / `reasoningEffort`（`context.agent.options` 是 live 兜底），`reasoningEffort` 缺失时用 `ctx.get('llm')?.resolveModelInfo(provider, model)` 的 `reasoning.defaultEffort`。段落 `meow:git-identity` 注册时文本为空，正文在瀑布里按本步值填充；注册顺序是 `getSectionOrder('TEAM_POLICY') + 1`。
+- git 身份：`meowTeam?.gitIdentity()` 返回 `{ userName, emailLocal, emailDomain }` 三个原始模板（旧格式字符串会回落默认值）；`system-prompt/assemble` 的 `context.modelSelection` 提供本步的 `provider` / `model` / `reasoningEffort`（`context.agent.options` 是 live 兜底），`reasoningEffort` 缺失时用 `ctx.get('llm')?.resolveModelInfo(provider, model)` 的 `reasoning.defaultEffort`。段落 `meow:git-identity` 注册时文本为空，正文在瀑布里按本步值填充；注册顺序是 `getSectionOrder('TEAM_POLICY') + 1`。会话处于「仅可查看」（read-only）策略时（`ctx.get('sandboxPolicy')?.resolve({ session })?.mode === 'read-only'`）瀑布跳过填充：模型改不了文件、也提交不了，git 提示没有意义。
 - 合并读写开关：同一个服务的 `mergeReadWrite`（volatile，默认 `true`），`prefersMergeReadWrite` / `resolveMergeReadWrite` 每次组装重新解析。它只控制 `tools:ptc-merge-rw` 段落的文本与 `write` / `edit` SDK 描述末尾那句提醒，**不动执行器、不动 SDK 结构**；原生模式下该段落恒为空。
 - `ctx.systemPrompt.section({ name, order, text })` 在预设作用域注册段落；`getSectionOrder('TEAM_POLICY')` 返回 600。`section()` 自带 effect 清理。
 - `tool-subagent` 的配置字段：`provider`、`toolName`、`agentPreset`、`allowedAgentPresets`、`agentOptions`、`maxDepth`。
@@ -75,7 +76,7 @@
 9. 确认校验者清单只出现在管家 prompt 里（`tests/plugin.team.test.mjs` 有一条专门钉这个）。
 10. 跑一次 PTC smoke：新会话默认应只看到 `run_code` 一个工具，SDK 说明是中文；在设置页关掉 PTC 后下一轮变回逐个工具 schema。再看宿主日志有无「没有可用的 PTC runtime」的警告。
 11. 合并读写 smoke：读一个文件让它过期（改一次内容），再让模型在 PTC 里写它。默认设置下模型应看到 `tools:ptc-merge-rw` 那段指引，撞上 stale read 后在**同一个** `run_code` 里重读重写；在设置页关掉「合并读写」后，那段文字与 `write` / `edit` 描述末尾的提醒都应消失，读写行为本身不变。
-12. git 身份 smoke：新会话里模型应读到 `## 提交时的 git 身份`，两行身份按当前模型与强度渲染（例如 `user.name` = `deepseek-v4-pro.high`、`user.email` = `deepseek-official@dsh.meow`）。把设置页三段模板都清空后，下一轮这段应消失；再填回默认值应恢复。管家 prompt 里始终没有这段。
+12. git 身份 smoke：新会话里模型应读到 `## 提交时的 git 身份`，两行身份按当前模型与强度渲染（例如 `user.name` = `deepseek-v4-pro.high`、`user.email` = `deepseek-official@dsh.meow`）。把设置页三段模板都清空后，下一轮这段应消失；再填回默认值应恢复。管家 prompt 里始终没有这段。切到「仅可查看」策略后，这段与两个时机的提交提醒都应消失；切回 `workspace-write` 应恢复。
 13. 对照 `packages/core/tool-executor-ptc/src/ptc.ts`、`ts-types.ts`、`py-types.ts` 与 `packages/ptc-runtime/ptc-runtime-node/src/execution.ts`：若上游改了 PTC 文案措辞，`data/ptc.json` 的 `en` 句子会失配，模型重新读到英文。
 14. 引用另一个会话（消息里带 session 引用），确认模型读到的 `## Referenced sessions` 段是中文，`<referenced-sessions>` 里的 JSON 一字未改。GUI「上下文注入 → skill-catalog」面板仍显示英文描述是预期行为（面板读 `source.entries`，见「已知脆弱点」最后几条）。
 15. 喵树 smoke：新会话输入 `/ToT <小任务>`，确认主 agent 工具列表出现 `score_directions`、调用后挂起、执行层子 agent 的第一个请求含 `return_to_exploration` / `request_subagent`、第一方向无 `prior_failures` 与控制注释、第二方向包含第一方向失败原因与控制注释；查看设置页「喵树（/ToT）」能保存并在下一次 `/ToT` 生效；`.untranslated-report*.json` 不含三个喵树工具。

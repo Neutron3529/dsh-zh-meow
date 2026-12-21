@@ -338,6 +338,27 @@ export function resolveGitIdentityTemplates(ctx) {
 }
 
 /**
+ * 会话当前是否处于「仅可查看」（read-only）文件策略。
+ *
+ * read-only 模式下模型改不了文件、也提交不了，git 提交身份提示没有意义，瀑布里
+ * 跳过填充（段落保持空串，等于撤回）。sandboxPolicy 服务不可用或没有会话时返回
+ * false：策略未知不拦截，照常注入段落。
+ * @param {object} ctx - 预设作用域上下文。
+ * @param {object} [session] - 装配上下文的会话。
+ * @returns {boolean} true 表示会话处于 read-only 模式。
+ */
+function isReadOnlySession(ctx, session) {
+  if (session === undefined || session === null) return false
+  const service = typeof ctx?.get === 'function' ? ctx.get('sandboxPolicy') : undefined
+  if (service === undefined || typeof service.resolve !== 'function') return false
+  try {
+    return service.resolve({ session }).mode === 'read-only'
+  } catch {
+    return false
+  }
+}
+
+/**
  * 解析模型路由声明的默认思考强度。
  *
  * `modelSelection.reasoningEffort` 只在主人显式选过强度时才有值；没选过时请求会
@@ -1638,7 +1659,8 @@ export async function apply(ctx, config = {}) {
     }
     if (gitIdentityEnabled) {
       const templates = resolveGitIdentityTemplates(ctx)
-      if (hasGitIdentityTemplate(templates)) {
+      // 「仅可查看」策略下模型改不了文件、也提交不了，不注入 git 提交身份提示。
+      if (hasGitIdentityTemplate(templates) && !isReadOnlySession(ctx, context.session)) {
         const values = await resolveGitIdentityValues(ctx, context, effortCache)
         const text = gitIdentitySection(renderGitIdentityParts(templates, values))
         if (text.length > 0) {

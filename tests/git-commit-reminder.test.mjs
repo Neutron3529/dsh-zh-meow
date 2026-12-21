@@ -25,9 +25,10 @@ const unusedRunGit = async () => ({ stdout: '', stderr: '', code: 0 })
 /**
  * 构造 mock 宿主 context：两个提交提醒开关、workingDirectory 目录、agents 按 id 返回 agent。
  * @param {object} [options] 开关与服务可用性，以及 agents.get 返回的 agent。
+ *   `sandboxMode` 给定时返回一个按该模式 resolve 的 sandboxPolicy 服务。
  * @returns {object} mock ctx。
  */
-function mockCtx({ turnStart = true, firstWrite = true, reminderEnabled = true, cwd = '/work/proj', hasTeam = true, hasWorkspace = true, agent = null } = {}) {
+function mockCtx({ turnStart = true, firstWrite = true, reminderEnabled = true, cwd = '/work/proj', hasTeam = true, hasWorkspace = true, agent = null, sandboxMode = undefined } = {}) {
   return {
     logger: { warn() {} },
     get(name) {
@@ -40,6 +41,9 @@ function mockCtx({ turnStart = true, firstWrite = true, reminderEnabled = true, 
       }
       if (name === 'workingDirectory') return hasWorkspace ? { get: () => cwd } : undefined
       if (name === 'agents') return { get: () => agent }
+      if (name === 'sandboxPolicy') {
+        return sandboxMode === undefined ? undefined : { resolve: () => ({ mode: sandboxMode }) }
+      }
       return undefined
     },
   }
@@ -168,6 +172,18 @@ test('轮次开始时：agents 服务缺失静默跳过', async () => {
   // 不抛错即通过。
 })
 
+test('轮次开始时：仅可查看策略不提醒', async () => {
+  const { agent, injected } = mockAgent()
+  await maybeRemindAtTurnStart(mockCtx({ agent, sandboxMode: 'read-only' }), mockSession(), new Map(), unusedRunGit, mockCreateNotice, { detect: dirty })
+  assert.equal(injected.length, 0)
+})
+
+test('轮次开始时：非仅可查看策略照常提醒', async () => {
+  const { agent, injected } = mockAgent()
+  await maybeRemindAtTurnStart(mockCtx({ agent, sandboxMode: 'workspace-write' }), mockSession(), new Map(), unusedRunGit, mockCreateNotice, { detect: dirty })
+  assert.equal(injected.length, 1)
+})
+
 // ── 首次写入后 ─────────────────────────────────────────────
 
 test('首次写入后：非 mutating 工具不提醒', async () => {
@@ -185,6 +201,12 @@ test('首次写入后：mutating 工具但开关关闭不提醒', async () => {
 test('首次写入后：总开关关闭不提醒', async () => {
   const { exec, injected } = mockExec()
   await maybeRemindAfterWrite(mockCtx({ reminderEnabled: false }), exec, new Map(), unusedRunGit, mockCreateNotice, { detect: dirty })
+  assert.equal(injected.length, 0)
+})
+
+test('首次写入后：仅可查看策略不提醒', async () => {
+  const { exec, injected } = mockExec()
+  await maybeRemindAfterWrite(mockCtx({ sandboxMode: 'read-only' }), exec, new Map(), unusedRunGit, mockCreateNotice, { detect: dirty })
   assert.equal(injected.length, 0)
 })
 

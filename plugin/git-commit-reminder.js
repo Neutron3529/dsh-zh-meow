@@ -209,6 +209,28 @@ function readCommitReminderFlags(ctx) {
 }
 
 /**
+ * 判断会话当前是否处于「仅可查看」（read-only）文件策略。
+ *
+ * read-only 模式下模型改不了文件、也提交不了，git 相关提醒没有意义，两个时机都
+ * 直接跳过。sandboxPolicy 服务不可用（纯 Node 单测 / 老宿主）或没有会话时返回
+ * false：策略未知不拦截，保持原有提醒行为。
+ * @param {object} ctx - 插件 context。
+ * @param {object} [session] - 当前会话。
+ * @returns {boolean} true 表示会话处于 read-only 模式。
+ */
+function isReadOnlySession(ctx, session) {
+  if (session === undefined || session === null) return false
+  const get = typeof ctx.get === 'function' ? ctx.get : () => undefined
+  const service = get('sandboxPolicy')
+  if (service === undefined || typeof service.resolve !== 'function') return false
+  try {
+    return service.resolve({ session }).mode === 'read-only'
+  } catch {
+    return false
+  }
+}
+
+/**
  * 读取会话的工作区目录。
  * @param {object} ctx - 插件 context。
  * @param {object} session - 当前会话。
@@ -287,6 +309,8 @@ export async function maybeRemindAtTurnStart(ctx, session, reminded, runGit, cre
   if (session === undefined || session.id === undefined) return
   const flags = readCommitReminderFlags(ctx)
   if (flags === null || flags.turnStart !== true) return
+  // 「仅可查看」策略下模型改不了文件、也提交不了，不注入提交提醒。
+  if (isReadOnlySession(ctx, session)) return
 
   const agents = typeof ctx.get === 'function' ? ctx.get('agents') : undefined
   const agent = typeof agents?.get === 'function' ? agents.get(session.id) : undefined
@@ -310,6 +334,8 @@ export async function maybeRemindAfterWrite(ctx, exec, reminded, runGit, createN
   if (typeof toolName !== 'string' || !MUTATING_TOOLS.has(toolName)) return
   const flags = readCommitReminderFlags(ctx)
   if (flags === null || flags.firstWrite !== true) return
+  // 「仅可查看」策略下模型改不了文件、也提交不了，不注入提交提醒。
+  if (isReadOnlySession(ctx, exec?.agent?.session)) return
 
   const agent = exec.agent
   const session = agent?.session

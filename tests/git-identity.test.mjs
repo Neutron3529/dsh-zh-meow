@@ -29,7 +29,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 /**
  * 用最小 mock 驱动 apply。
  * @param {object} config 插件配置。
- * @param {{ service?: object, llm?: object }} [options] `meowTeam` 与 `llm` 服务。
+ * @param {{ service?: object, llm?: object, sandboxPolicy?: object }} [options] `meowTeam`、`llm` 与 `sandboxPolicy` 服务。
  * @returns 注册的段落与瀑布监听器。
  */
 async function runApply(config, options = {}) {
@@ -45,6 +45,7 @@ async function runApply(config, options = {}) {
     get: (name) => {
       if (name === 'meowTeam') return options.service
       if (name === 'llm') return options.llm
+      if (name === 'sandboxPolicy') return options.sandboxPolicy
       return undefined
     },
     // webServer 延迟注入：测试环境没有 webServer，回调不触发，返回 noop。
@@ -243,6 +244,32 @@ test('三个模板全空时不注入段落正文，模型收不到 git 提示', 
   })
   const git = result.sections.find(section => section.name === 'meow:git-identity')
   assert.equal(git.text, '')
+})
+
+test('仅可查看策略下不注入 git 提交身份段落正文', async () => {
+  const run = await runApply({}, {
+    service: { gitIdentity: () => DEFAULT_GIT_IDENTITY },
+    sandboxPolicy: { resolve: () => ({ mode: 'read-only' }) },
+  })
+  const result = await assembleOnce(run, {
+    modelSelection: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
+    session: { id: 's1' },
+  })
+  const git = result.sections.find(section => section.name === 'meow:git-identity')
+  assert.equal(git.text, '')
+})
+
+test('workspace-write 策略照常注入 git 提交身份段落', async () => {
+  const run = await runApply({}, {
+    service: { gitIdentity: () => DEFAULT_GIT_IDENTITY },
+    sandboxPolicy: { resolve: () => ({ mode: 'workspace-write' }) },
+  })
+  const result = await assembleOnce(run, {
+    modelSelection: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
+    session: { id: 's1' },
+  })
+  const git = result.sections.find(section => section.name === 'meow:git-identity')
+  assert.match(git.text, /## 提交时的 git 身份/)
 })
 
 test('服务返回旧格式或不可用时回落默认模板', async () => {
