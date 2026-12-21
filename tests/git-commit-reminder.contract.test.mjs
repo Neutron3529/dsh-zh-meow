@@ -114,3 +114,11 @@ test('client 指示器查询压到会话内一次：gitStateCache 缓存', () =>
   assert.match(client, /gitStateCache\.get\(sessionId\)/)
   assert.match(client, /gitStateCache\.set\(sessionId, state\)/)
 })
+
+test('Host 插件声明 subprocess 依赖，resolveSubprocess 走 ctx.get 而非属性访问', () => {
+  // 声明 inject：确保 apply 时 subprocess 已就绪，插件不在服务未就绪时激活。
+  assert.match(host, /export const inject = \['subprocess'\]/)
+  // cordis 的 ctx.<service> 属性访问对未 inject 声明会抛「cannot get property
+  // without inject」；resolveSubprocess 只用 ctx.get 动态查询，不碰属性访问。
+  assert.match(host, /ctx\.get\('subprocess'\)/)
+})

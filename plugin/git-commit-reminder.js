@@ -31,6 +31,12 @@ import { execFile } from 'node:child_process'
 import { DEFAULT_GIT_TIMEOUT_MS, detectGitState, normalizeGitState } from './git-status.js'
 
 /**
+ * cordis 依赖声明：subprocess 服务（跑 git 命令用）。声明后本插件等 subprocess
+ * 就绪才激活，apply 时 ctx.get('subprocess') 必能拿到服务、走原生 subprocess 跑法。
+ */
+export const inject = ['subprocess']
+
+/**
  * 会改工作区的工具集合：文件写入类 + 命令执行类。
  *
  * 「首次写入后」时机只在这些工具落定后才检测工作区；只读工具（read / 搜索）不改
@@ -73,15 +79,16 @@ const GIT_SAFE_ENV = {
 /**
  * 从插件 context 解析 subprocess 服务；不可用返回 null。
  *
- * 同时认声明式注入（ctx.subprocess）与动态查询（ctx.get('subprocess')）两种形态；
- * 服务缺失或形态不全（缺 resolveExecutable / spawn）都返回 null，由调用方回落。
+ * 只用 ctx.get 动态查询服务：cordis 的 ctx.<service> 属性访问要求插件声明 inject，
+ * 未声明会抛「cannot get property without inject」；ctx.get 从 store 读服务、不要求
+ * inject，未注册返回 undefined。服务缺失或形态不全（缺 resolveExecutable / spawn）
+ * 都返回 null，由调用方回落 execFile。
  * @param {object} [ctx] - 插件 context。
  * @returns {object | null} subprocess 服务。
  */
 function resolveSubprocess(ctx) {
   if (ctx === null || typeof ctx !== 'object') return null
-  const fromGet = typeof ctx.get === 'function' ? ctx.get('subprocess') : undefined
-  const subprocess = ctx.subprocess ?? fromGet
+  const subprocess = typeof ctx.get === 'function' ? ctx.get('subprocess') : undefined
   return subprocess !== null && typeof subprocess === 'object'
     && typeof subprocess.resolveExecutable === 'function'
     && typeof subprocess.spawn === 'function'
