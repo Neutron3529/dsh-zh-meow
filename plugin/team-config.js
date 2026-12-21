@@ -28,7 +28,7 @@
  *     `dsh.meow`。组装提示词时用当前会话的 route 与思考强度填充，拼成
  *     `user.name` 与 `user.email` 并写成 `meow:git-identity` 段落；三个模板全空表示
  *     不给模型任何 git 提交身份提示。见 `./git-identity.js`。
- *   - `autoCommitReminder` 控制输入框 git 指示器的「提醒模型提交」开关：默认关闭。
+ *   - `autoCommitReminder` 控制输入框 git 指示器的「提醒模型提交」开关：默认开启。
  *     勾选后，工作区干净时 checkbox 可交互；模型跑 write/bash 类工具使工作区出现
  *     未提交修改时，向模型注入一次性提交提醒（同一脏周期只提醒一次）。
  *     见 `./git-status.js` 与 `./git-commit-reminder.js`。
@@ -146,7 +146,7 @@ export const Config = z.object({
   gitUserName: z.string().default(DEFAULT_GIT_IDENTITY.userName).volatile(),
   gitEmailLocal: z.string().default(DEFAULT_GIT_IDENTITY.emailLocal).volatile(),
   gitEmailDomain: z.string().default(DEFAULT_GIT_IDENTITY.emailDomain).volatile(),
-  autoCommitReminder: z.boolean().default(false).volatile(),
+  autoCommitReminder: z.boolean().default(true).volatile(),
   blockingEnabled: z.boolean().default(false).volatile(),
   blockingFile: z.string().default('').volatile(),
   blockingVolume: z.number().min(0.1).max(4).default(2).volatile(),

@@ -2481,32 +2481,44 @@ const COMPLETION_ACCOMP = [
     function GitStatusSeat(props) {
       const t = typeof props.t === 'function' ? props.t : (key) => key
       const snapshot = useForm(props)
-      const queryGitStatus = typeof props.queryGitStatus === 'function' ? props.queryGitStatus : null
       const [gitState, setGitState] = React.useState(null)
 
-      // checkbox 勾选态：全局 autoCommitReminder；老配置缺这个字段时视为关闭。
-      const autoCommitReminder = snapshot.value !== undefined && snapshot.value !== null
-        ? snapshot.value.autoCommitReminder === true
-        : false
+      // queryGitStatus 由 inject 按会话新建，引用每次渲染都变；用 ref 保存最新引用，
+      // 让刷新副作用只依赖稳定的 sessionId，避免父组件重渲染触发查询风暴。
+      const queryRef = React.useRef(null)
+      queryRef.current = typeof props.queryGitStatus === 'function' ? props.queryGitStatus : null
 
-      const refresh = React.useCallback(async () => {
-        if (queryGitStatus === null) return
-        const state = await queryGitStatus()
-        if (state !== null && typeof state === 'object') setGitState(state)
-      }, [queryGitStatus])
+      // checkbox 勾选态：全局 autoCommitReminder，默认开启（缺字段或值非 false 都视为启用）。
+      const autoCommitReminder = snapshot.value === undefined || snapshot.value === null
+        ? true
+        : snapshot.value.autoCommitReminder !== false
 
       React.useEffect(() => {
-        void refresh()
-        // 低频定时 + 窗口聚焦刷新：write/bash 之后指示器最多延迟一个周期或下一次
-        // 聚焦时跟上；间隔取得保守，避免频繁触发宿主侧 git status。
-        const timer = setInterval(() => { void refresh() }, 20000)
-        const onFocus = () => { void refresh() }
+        const sessionId = props.sessionId
+        if (sessionId === undefined) return
+        let cancelled = false
+        const doRefresh = async () => {
+          const query = queryRef.current
+          if (typeof query !== 'function') return
+          try {
+            const state = await query()
+            if (!cancelled && state !== null && typeof state === 'object') setGitState(state)
+          } catch {
+            // 查询失败：保持当前状态，下次刷新再试。
+          }
+        }
+        void doRefresh()
+        // 低频定时 + 窗口聚焦刷新：间隔取得保守，避免频繁触发宿主侧 git status；
+        // 副作用只依赖 sessionId，会话不变时不因重渲染重复查询。
+        const timer = setInterval(() => { void doRefresh() }, 30000)
+        const onFocus = () => { void doRefresh() }
         window.addEventListener('focus', onFocus)
         return () => {
+          cancelled = true
           clearInterval(timer)
           window.removeEventListener('focus', onFocus)
         }
-      }, [refresh])
+      }, [props.sessionId])
 
       const save = (field, next) => {
         if (props.form === undefined || typeof props.form.set !== 'function') return

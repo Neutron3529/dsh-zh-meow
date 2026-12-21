@@ -35,8 +35,8 @@ test('cordis.patch.yml 顶层挂载 git-commit-reminder 行', () => {
   assert.ok(reminderAt < firstPresetAt, 'git-commit-reminder 顶层行必须放在 preset 之前')
 })
 
-test('team-config 声明 autoCommitReminder（volatile）并提供读取方法', () => {
-  assert.match(config, /autoCommitReminder: z\.boolean\(\)\.default\(false\)\.volatile\(\)/)
+test('team-config 声明 autoCommitReminder（volatile，默认开启）并提供读取方法', () => {
+  assert.match(config, /autoCommitReminder: z\.boolean\(\)\.default\(true\)\.volatile\(\)/)
   assert.match(config, /autoCommitReminder\(\) \{\n\s+return this\.config\.autoCommitReminder\.get\(\) === true\n\s+\}/)
 })
 
