@@ -55,7 +55,7 @@ export const REMINDER_TEXT = [
   '工作区还有没提交的修改喵✨',
   '要先用 git 把它们提交掉再继续喵🐾',
   '提交身份遵循系统提示里「提交时的 git 身份」段落的约定喵🎀',
-].join('')
+].join('\n')
 
 /** git 输出上限（字节）；与 workspace-changes 的 `outputMaxBytes` 默认一致。 */
 const GIT_OUTPUT_MAX_BYTES = 8 * 1024 * 1024
