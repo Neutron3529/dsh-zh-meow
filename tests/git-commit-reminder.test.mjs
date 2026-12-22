@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  FIRST_WRITE_REMINDER_TEXT,
   MUTATING_TOOLS,
   REMINDER_TEXT,
   createGitRunner,
@@ -92,6 +93,14 @@ test('REMINDER_TEXT 是非空字符串且表达「先提交」语义', () => {
   assert.equal(typeof REMINDER_TEXT, 'string')
   assert.ok(REMINDER_TEXT.length > 0)
   assert.ok(REMINDER_TEXT.includes('提交'), '文案应提到提交')
+})
+
+test('FIRST_WRITE_REMINDER_TEXT 是非空字符串且表达「轮次结束前提交」语义', () => {
+  assert.equal(typeof FIRST_WRITE_REMINDER_TEXT, 'string')
+  assert.ok(FIRST_WRITE_REMINDER_TEXT.length > 0)
+  assert.ok(FIRST_WRITE_REMINDER_TEXT.includes('提交'), '文案应提到提交')
+  assert.ok(FIRST_WRITE_REMINDER_TEXT.includes('轮次结束前'), '文案应提到轮次结束前')
+  assert.notEqual(FIRST_WRITE_REMINDER_TEXT, REMINDER_TEXT, '两个时机的文案应不同')
 })
 
 test('MUTATING_TOOLS 覆盖文件写入与命令执行工具，不含只读工具', () => {
@@ -215,6 +224,7 @@ test('首次写入后：脏且未提醒注入一次', async () => {
   const reminded = new Map()
   await maybeRemindAfterWrite(mockCtx(), exec, reminded, unusedRunGit, mockCreateNotice, { detect: dirty })
   assert.equal(injected.length, 1)
+  assert.equal(injected[0].text, FIRST_WRITE_REMINDER_TEXT, '首次写入后应注入 FIRST_WRITE_REMINDER_TEXT')
   assert.equal(reminded.get('s1'), true)
 })
 

@@ -7,14 +7,17 @@
  *     修改就告知模型先提交再开始新任务。
  *   - **首次写入后**（`commitReminderFirstWrite`）：监听 `tools/post-execute`，工具名
  *     命中 {@link MUTATING_TOOLS}（文件写入 + 命令执行）时检测工作区，有未提交修改
- *     就提醒模型提交。
+ *     就提醒模型在轮次结束前提交（不打断当前工作）。
  *
  * 两个时机共享同一份会话级「已提醒」标记：同一批未提交修改只提醒一次，不论先被
  * 哪个时机触发；工作区变干净（提交完成）时清除标记，下一个未提交周期可再提醒。
+ * 注入的文案不同：轮次开始时用 {@link REMINDER_TEXT}（先提交再开始新任务），首次
+ * 写入后用 {@link FIRST_WRITE_REMINDER_TEXT}（继续工作、轮次结束前提交）。
  *
  * 设计要点：
- *   - `tools/post-execute` 是旁路：异步检测 fire-and-forget，监听器立即 `next()`，
- *     git 检测（可能慢）绝不阻塞工具 pipeline。
+ *   - `tools/post-execute` 同步等检测+注入完成再 `next()`：`agent.inject` 是
+ *     wakeup=false，异步放行会让提醒错过 driver 的 inbox 检查点、拖到后续工具调用
+ *     才被模型看到；同步等待保证第一次写入后的下一轮必达。
  *   - 无仓库 / git 不可用 / 检测失败一律静默降级，绝不向模型注入提交提示，也不抛错
  *     （见 `./git-status.js` 的降级约定）。
  *   - 子代理（spawn/fork 派生）不提醒：它们是临时工作单元，产物交付给 caller
@@ -50,10 +53,23 @@ export const MUTATING_TOOLS = new Set([
   'bash',
 ])
 
-/** 注入给模型的提醒文案：两个时机共用，告知模型先提交未完成的修改。 */
+/**
+ * 「轮次开始时」提醒文案：用户开始新对话轮次时工作区还有未提交修改，告知模型
+ * 先把它们提交掉再开始新任务（新任务会叠加在未提交修改上）。
+ */
 export const REMINDER_TEXT = [
   '工作区还有没提交的修改喵✨',
   '要先用 git 把它们提交掉再继续喵🐾',
+  '提交身份遵循系统提示里「提交时的 git 身份」段落的约定喵🎀',
+].join('\n')
+
+/**
+ * 「首次写入后」提醒文案：模型刚改动工作区，提醒它在这个轮次结束前提交，而不是
+ * 打断当前工作立刻提交——模型可以继续手头的任务，收尾时记得提交即可。
+ */
+export const FIRST_WRITE_REMINDER_TEXT = [
+  '你刚刚修改了工作区喵📋',
+  '要记得在轮次结束前用 git 写一个详细说明，把你的修改通通提交掉喵🐾',
   '提交身份遵循系统提示里「提交时的 git 身份」段落的约定喵🎀',
 ].join('\n')
 
@@ -255,9 +271,11 @@ function readWorkspaceCwd(ctx, session) {
  * @param {(args: readonly string[]) => Promise<{ stdout: string, stderr: string, code: number }>} runGit
  * @param {(text: string) => object} createNotice - 把提醒文案包成用户消息（apply 注入，单测 mock）。
  * @param {(cwd: string, runGit: Function) => Promise<object>} detect - git 状态探测器（单测 mock）。
+ * @param {string} [reminderText] - 注入的提醒文案；默认 {@link REMINDER_TEXT}，
+ *   「首次写入后」时机传 {@link FIRST_WRITE_REMINDER_TEXT}。
  * @returns {Promise<void>}
  */
-async function remindIfDirty(ctx, agent, session, reminded, runGit, createNotice, detect) {
+async function remindIfDirty(ctx, agent, session, reminded, runGit, createNotice, detect, reminderText = REMINDER_TEXT) {
   if (agent === undefined || typeof agent.inject !== 'function') return
   if (session === undefined || session.id === undefined) return
   // 只提醒顶层会话：子代理是临时工作单元，产物交付给 caller，不该被提醒提交。
@@ -281,7 +299,7 @@ async function remindIfDirty(ctx, agent, session, reminded, runGit, createNotice
     // 双重检查后再置标记：缩小并发窗口。
     reminded.set(sessionId, true)
     try {
-      agent.inject(createNotice(REMINDER_TEXT))
+      agent.inject(createNotice(reminderText))
     } catch (error) {
       // 注入失败（agent 已销毁等）：撤回标记，让下一次触发还能再试。
       reminded.delete(sessionId)
@@ -315,7 +333,7 @@ export async function maybeRemindAtTurnStart(ctx, session, reminded, runGit, cre
   const agents = typeof ctx.get === 'function' ? ctx.get('agents') : undefined
   const agent = typeof agents?.get === 'function' ? agents.get(session.id) : undefined
   const detect = typeof options.detect === 'function' ? options.detect : detectGitState
-  await remindIfDirty(ctx, agent, session, reminded, runGit, createNotice, detect)
+  await remindIfDirty(ctx, agent, session, reminded, runGit, createNotice, detect, REMINDER_TEXT)
 }
 
 /**
@@ -340,7 +358,7 @@ export async function maybeRemindAfterWrite(ctx, exec, reminded, runGit, createN
   const agent = exec.agent
   const session = agent?.session
   const detect = typeof options.detect === 'function' ? options.detect : detectGitState
-  await remindIfDirty(ctx, agent, session, reminded, runGit, createNotice, detect)
+  await remindIfDirty(ctx, agent, session, reminded, runGit, createNotice, detect, FIRST_WRITE_REMINDER_TEXT)
 }
 
 /**

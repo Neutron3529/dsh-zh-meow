@@ -54,8 +54,10 @@ test('Host 插件监听轮次开始与首次写入后两个时机，注入一次
   // 的 inbox 检查点、提醒拖到后续工具调用；await 保证第一次写入后下一轮必达。
   assert.match(host, /await maybeRemindAfterWrite/)
   assert.match(host, /ctx\.on\('session\/disposed'/)
-  // 提醒文案走 agent.inject 的一次性用户消息。
-  assert.match(host, /agent\.inject\(createNotice\(REMINDER_TEXT\)\)/)
+  // 提醒文案走 agent.inject 的一次性用户消息；文案由 remindIfDirty 的 reminderText
+  // 参数决定（轮次开始时 REMINDER_TEXT，首次写入后 FIRST_WRITE_REMINDER_TEXT）。
+  assert.match(host, /agent\.inject\(createNotice\(reminderText\)\)/)
+  assert.match(host, /FIRST_WRITE_REMINDER_TEXT/)
   // meow-git-status 命令保留：指示器挂载 / 会话切换时拉取分支 / 仓库状态显示。
   assert.match(host, /name: 'meow-git-status'/)
   assert.match(host, /ctx\.inject\(\['commands'\]/)
